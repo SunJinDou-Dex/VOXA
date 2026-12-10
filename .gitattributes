@@ -1,0 +1,9 @@
+# Windows scripts need CRLF
+*.bat text eol=crlf
+*.iss text eol=crlf
+LICENSE.txt text eol=crlf
+# binary files
+*.ico binary
+*.png binary
+*.ttf binary
+*.onnx binary

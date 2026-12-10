@@ -1,0 +1,70 @@
+=====================================================================
+  DRAFT – Privacy notes for VOXA 1.0.0
+  Have this checked legally before publication.
+=====================================================================
+As of: 5 December 2026
+
+1. Responsible for these notes
+   SunJinDou – name and address as in the legal notice of https://sunjindou.de
+   E-mail: info@sunjindou.de
+
+2. Principle
+   VOXA is a program that runs on your computer. VOXA contains no usage
+   statistics, no crash reports to the publisher, no advertising and no
+   user account. The only connection to the publisher is the download of
+   the offline voices during installation (see 4. d).
+
+3. Data stored only on your computer
+   Folder %LOCALAPPDATA%\Voxa:
+   • settings (settings.json), including an ElevenLabs API key if you
+     entered one – on Windows encrypted with DPAPI and readable only for
+     your Windows user account,
+   • pronunciation dictionary (pronunciation.txt),
+   • cache (cache\): parts of text that were already spoken, as audio files,
+     so that they do not have to be generated again,
+   • logs (error.log, output.log, selftest.txt) with technical error
+     details; they may contain file paths (e.g. your user name).
+   Deleting: "Clear cache" in VOXA, delete the folder yourself, or choose
+   "delete personal data" when uninstalling.
+   VOXA stores your texts and generated audiobooks only where you decide.
+
+4. Data transfer to third parties – only with online voices and downloads
+   a) Edge voices (Microsoft): when reading aloud, the respective text part
+      is sent encrypted (TLS) to Microsoft's read-aloud service and the
+      audio is sent back. Microsoft technically also receives your IP
+      address. At start-up VOXA also asks Microsoft for the list of
+      available voices. The Edge voices are an unofficial use of this
+      service (see README.txt, "Note on the Edge voices").
+      Microsoft privacy statement: https://privacy.microsoft.com
+   b) ElevenLabs: only if you choose ElevenLabs and enter your own API key.
+      Text and key are sent encrypted (TLS) to ElevenLabs
+      (api.elevenlabs.io); the terms of your ElevenLabs account apply.
+      https://elevenlabs.io/privacy-policy
+   c) Hugging Face: only if you download further voices via "Download Piper
+      voice …"; only the file is fetched, no text is sent.
+   d) Installation (sunjindou.de): the setup downloads the offline voice
+      packs you selected from https://sunjindou.de/voxa/voices/. As with
+      any website request, the web server technically receives your IP
+      address, the time, the requested file and the program ID of the
+      setup; these server logs are processed by the web host according to
+      the privacy policy of https://sunjindou.de.
+      No texts, settings or other data are sent.
+      To avoid this, use the full setup (offline variant) or choose
+      "Online voices only".
+   After installation the offline voices (Piper, Kokoro) send no data.
+   Legal basis, transfer to third countries (e.g. USA) and the roles of the
+   providers must be checked by the publisher for the actual publication.
+                                                         <- check
+
+5. Your rights
+   The publisher does not process any personal data of yours through VOXA
+   itself (for the server logs during the download see 4. d and the privacy
+   policy of https://sunjindou.de). Requests for information or deletion
+   concerning data at Microsoft or ElevenLabs go to the respective provider;
+   questions to the publisher: info@sunjindou.de. You can delete local data
+   yourself at any time (see 3.).
+
+6. Download website
+   The website through which VOXA and the voice packs are offered has its
+   own privacy policy and legal notice. The download (server logs when the
+   voice packs are fetched) should be mentioned there.        <- check

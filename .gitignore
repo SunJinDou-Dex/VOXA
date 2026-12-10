@@ -1,0 +1,38 @@
+# --- VOXA: not part of the repository ---
+# environments and build output
+.venv/
+.venv-build/
+build/
+dist/
+Release/
+Installer/
+__pycache__/
+*.pyc
+
+# personal data (the settings may contain the ElevenLabs key!)
+settings.json
+settings.json.*
+cache/
+error.log
+error.old.log
+output.log
+selftest.txt
+Probe/
+# the same files under the names of earlier (German) versions
+einstellungen.json
+einstellungen.json.*
+fehler.log
+fehler.alt.log
+ausgabe.log
+selbsttest.txt
+
+# voice models: too large for Git (GitHub rejects files over 100 MB)
+voices/*.onnx
+voices/*.onnx.json
+voices/kokoro/
+voices/g2pW/
+voices/**/*.part
+voices/.packs/
+
+# backups
+*.zip

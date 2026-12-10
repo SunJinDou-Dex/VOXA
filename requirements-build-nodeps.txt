@@ -1,0 +1,8 @@
+# VOXA – packages that are installed WITHOUT their dependencies (pip install --no-deps --ignore-requires-python)
+#
+# misaki (pronunciation for Kokoro): fork by semidark, fixed commit, checked by its SHA-256. The package
+#   officially states Python < 3.13 but runs with 3.14; VOXA does not need its dependencies (spaCy etc.).
+# g2pW: only supplies the lookup tables for Chinese. Its dependency PyTorch is NOT needed
+#   (Piper uses the ONNX model) and must not be installed.
+misaki @ https://github.com/semidark/misaki/archive/6d252a2e02f3b030f22f56686f1a73786c16ffc8.zip#sha256=5a2f538b63b2dea9d0f3d81e730bb05d20db2c81504a755de49da671c7800c02
+g2pw==0.1.2

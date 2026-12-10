@@ -1,0 +1,21 @@
+# VOXA pronunciation dictionary
+# -----------------------------
+# On the left the word as it appears in the text – on the right how it
+# should be spoken. Upper/lower case matters, and only whole words are
+# replaced (so "Qi" is not replaced inside "Qilin").
+#
+# Without a prefix a rule applies to every language;
+# with [de], [en], [fr] … in front it applies only to that language.
+# The subtitles (.srt) always keep the original spelling.
+#
+# Tip: use "Preview" to test until a name sounds right.
+#
+# Examples for Chinese names – remove the # at the start to activate them:
+# [de] Xiao = Schiau
+# [de] Qi = Tschi
+# [de] Zhang = Dschang
+# [de] Xuan = Schüän
+# [de] Cao = Tsau
+# [en] Qi = Chee
+# [en] Xiao = Shyao
+# [en] Zhang = Jahng

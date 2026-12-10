@@ -1,0 +1,121 @@
+VOXA 1.0.0 – Third-party notices
+=================================
+VOXA itself: GPL-3.0-or-later, © 2026 SunJinDou (see LICENSE.txt).
+Source code of the GPL components (Piper, phonemizer, eSpeak NG, ffmpeg): unmodified
+original versions, available at the addresses below or on request.
+
+As of: 5 December 2026. The full licence texts of the Python packages are in the
+folder licenses\ (taken automatically from the installed packages during the
+build); licenses\PACKAGES.txt lists all included packages with their version.
+
+
+1. RUNTIME AND USER INTERFACE
+-----------------------------
+Python 3.14.5                 PSF License             https://www.python.org
+Tcl/Tk 8.6 (tkinter)          BSD-style Tcl/Tk licence  https://www.tcl-lang.org
+PyInstaller bootloader 6.22   GPL-2.0 with bootloader exception (the generated
+                              programs may be distributed under any licence)
+                              https://pyinstaller.org
+sv-ttk 2.6.1 (fallback design) MIT                    https://github.com/rdbende/Sun-Valley-ttk-theme
+
+
+2. SPEECH OUTPUT
+----------------
+edge-tts 7.3.1                LGPL-3.0 (package metadata; on PyPI LGPL-3.0-only AND MIT)
+                              https://github.com/rany2/edge-tts
+  The Python code of edge-tts is included as Python source or bytecode in the
+  folder _internal and can be replaced (LGPL-3.0, section 4).
+  Uses the read-aloud service of Microsoft Edge (see section 6).
+piper-tts 1.8.0               GPL-3.0-or-later        https://github.com/OHF-Voice/piper1-gpl
+  includes eSpeak NG          GPL-3.0-or-later        https://github.com/espeak-ng/espeak-ng
+  includes g2pW code          Apache-2.0              (licenses\piper-tts-*\)
+espeakng-loader 0.2.4         package without licence information (as of 4 Dec 2026 –
+                              to be clarified with the author); bundled eSpeak NG
+                              library and data GPL-3.0-or-later
+                              https://github.com/thewh1teagle/espeakng-loader
+phonemizer-fork 3.3.2         GPL-3.0-or-later        https://pypi.org/project/phonemizer-fork/
+                              (original: https://github.com/bootphon/phonemizer)
+misaki (fork semidark, commit 6d252a2e)  Apache-2.0  https://github.com/semidark/misaki
+onnxruntime 1.32.0            MIT                     https://github.com/microsoft/onnxruntime
+numpy 2.5.5                   BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+                              https://numpy.org
+g2pW 0.1.2 (tables only)      Apache-2.0              https://github.com/GitYCC/g2pW
+transformers 5.23.0, tokenizers 0.23.3, huggingface_hub 2.4.0, safetensors 0.8.0
+                              Apache-2.0              https://github.com/huggingface
+unicode-rbnf 2.5.0            MIT                     https://github.com/rhasspy/unicode-rbnf
+sentence-stream 1.4.0         Apache-2.0              https://github.com/OHF-Voice/sentence-stream
+aiohttp 3.14.5                Apache-2.0 and others   https://github.com/aio-libs/aiohttp
+certifi 2026.10.23            MPL-2.0                 https://github.com/certifi/python-certifi
+Further helper packages: see licenses\PACKAGES.txt.
+
+
+3. AUDIO TOOL FFMPEG
+--------------------
+imageio-ffmpeg 0.8.1          BSD-2-Clause            https://github.com/imageio/imageio-ffmpeg
+  bundled ffmpeg 9.0.2 (Windows build by gyan.dev, "essentials"),
+  compiled with --enable-gpl --enable-version3  →  GPL-3.0
+  Source code: https://ffmpeg.org/download.html  ·  build: https://www.gyan.dev/ffmpeg/builds/
+  VOXA uses ffmpeg as a separate program (WAV → MP3, loudness normalisation).
+
+
+4. FONTS (folder ui\fonts, licence texts there)
+-----------------------------------------------
+Archivo                       SIL Open Font License 1.1   © The Archivo Project Authors
+                              (static styles generated from the variable font)
+Spectral                      SIL Open Font License 1.1   © The Spectral Project Authors
+IBM Plex Mono                 SIL Open Font License 1.1   © IBM Corp., Reserved Font Name "Plex"
+The fonts are loaded for VOXA only, not installed in Windows.
+
+
+5. VOICES (folder voices\)
+--------------------------
+In detail, with the origin of every voice: VOICE-LICENSES.md
+
+Piper voices (39 models, 10 languages), source https://huggingface.co/rhasspy/piper-voices
+  Licences of the recordings or base models: CC0, public domain, M-AILABS licence,
+  Jenny licence, CC BY 4.0, CC BY 3.0, Unlicense.
+  Attribution required (CC BY):
+  • Hi-Fi Multi-Speaker English TTS Dataset (NVIDIA), CC BY 4.0 – base model of, among
+    others, Kerstin, Kathleen, Jenny, Alba, Siwis, Sharvard, Paola, Tugão, Faber,
+    Nathalie, Gosia, Dmitri, Chaowen
+  • "Alba": recordings University of Edinburgh, CC BY 4.0
+  • "en_US-libritts": LibriTTS (Zen et al., 2019), CC BY 4.0
+  • "Siwis": SIWIS French Speech Synthesis Database (University of Edinburgh), CC BY 4.0
+  • "Sharvard": Sharvard Corpus (Aubanel et al., University of Edinburgh), CC BY 3.0
+  • "Serena": dataset serena-synthetic-it-27h (committa), CC BY 4.0
+  • "Ramona", "Eva K.", "Riccardo": M-AILABS Speech Dataset, © M-AILABS
+
+Kokoro
+  • Kokoro-82M v1.0 (hexgrad) with 28 English voices, Apache-2.0
+    https://huggingface.co/hexgrad/Kokoro-82M ; ONNX version onnx-community/Kokoro-82M-v1.0-ONNX
+  • "Thorsten" (Thorsten-Voice/Kokoro, fine-tuned from Kokoro-82M), Apache-2.0;
+    recordings Thorsten-Voice dataset CC0 (Thorsten Müller) – converted to ONNX
+
+Chinese
+  • g2pW pronunciation model (ONNX) and tables, Apache-2.0
+  • tokenizer of bert-base-chinese (Google), Apache-2.0, folder voices\hf-cache
+
+
+6. ONLINE SERVICES (not part of VOXA, the providers' own terms apply)
+---------------------------------------------------------------------
+Microsoft Edge – read aloud   Through edge-tts, VOXA uses the read-aloud service
+                              that Microsoft operates for the Edge browser.
+                              Microsoft offers no public licence for other programs;
+                              for commercial use Microsoft refers to Azure AI
+                              Speech. Availability not guaranteed. Therefore: use
+                              the Edge voices only privately and non-commercially,
+                              at your own responsibility (note also shown in the
+                              installer and in the program).
+                              https://privacy.microsoft.com
+ElevenLabs                    Only with the user's own account/API key; the user's
+                              plan and terms of use apply.
+                              https://elevenlabs.io/terms-of-use
+Hugging Face                  Download of further Piper voices at the user's
+                              request. https://huggingface.co/terms-of-service
+sunjindou.de                  Download of the voice packs by the web installer.
+
+
+7. DESIGN
+---------
+VOXA logo and app icon (folders images\, ui\): SunJinDou.
+Colours and fonts based on sunjindou.de.
