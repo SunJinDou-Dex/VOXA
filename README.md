@@ -36,6 +36,15 @@ VOXA reads your text aloud and saves the result as **MP3 or WAV**, with a matchi
 
 It is made for long texts: chapters of a novel, web novels, scripts, articles. You paste the text or open a file, pick a voice and press one button. No account, no subscription, no Python needed.
 
+## New in version 2.0
+
+- **As many voices as you like** in one text, each with its own start and end marker.
+- **Four more online providers** with your own key: Microsoft Azure, Google Cloud, Google Gemini and Fish Audio.
+- **New progress bars** for the chapter and the whole job, with the remaining time.
+- **Skip finished chapters** when you narrate many files. The PC stays awake while VOXA works.
+- **Short error messages** and a button to report a problem or an idea, directly from the program.
+- Many bug fixes. The full list is in the [changelog](CHANGELOG.md).
+
 ## How it works
 
 | 1. Add your text | 2. Pick a voice | 3. Create & save |
