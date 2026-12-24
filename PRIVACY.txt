@@ -10,20 +10,23 @@ As of: 5 December 2026
 
 2. Principle
    VOXA is a program that runs on your computer. VOXA contains no usage
-   statistics, no crash reports to the publisher, no advertising and no
-   user account. The only connection to the publisher is the download of
-   the offline voices during installation (see 4. d).
+   statistics, no automatic crash reports to the publisher, no advertising and no
+   user account. There are only two connections to the publisher: the
+   download of the offline voices during installation (see 4. d) and
+   reports that you send yourself (see 4. e).
 
 3. Data stored only on your computer
    Folder %LOCALAPPDATA%\Voxa:
-   • settings (settings.json), including an ElevenLabs API key if you
-     entered one – on Windows encrypted with DPAPI and readable only for
+   • settings (settings.json), including API keys if you
+     entered any – on Windows encrypted with DPAPI and readable only for
      your Windows user account,
    • pronunciation dictionary (pronunciation.txt),
    • cache (cache\): parts of text that were already spoken, as audio files,
      so that they do not have to be generated again,
+   • voice lists of the online providers (online_voices.json),
    • logs (error.log, output.log, selftest.txt) with technical error
-     details; they may contain file paths (e.g. your user name).
+     details, and voxa.log with the steps since the last start (files
+     opened and saved); they may contain file paths (e.g. your user name).
    Deleting: "Clear cache" in VOXA, delete the folder yourself, or choose
    "delete personal data" when uninstalling.
    VOXA stores your texts and generated audiobooks only where you decide.
@@ -40,6 +43,15 @@ As of: 5 December 2026
       Text and key are sent encrypted (TLS) to ElevenLabs
       (api.elevenlabs.io); the terms of your ElevenLabs account apply.
       https://elevenlabs.io/privacy-policy
+      The same applies to the other providers with an API key, each only if
+      you choose it and enter your own key; text and key go to:
+      - Microsoft Azure (<region>.tts.speech.microsoft.com)
+        https://privacy.microsoft.com
+      - Google Cloud (texttospeech.googleapis.com) and Google Gemini
+        (generativelanguage.googleapis.com) https://policies.google.com/privacy
+        With a free Gemini key Google may use the texts to improve its
+        products.
+      - Fish Audio (api.fish.audio) https://fish.audio/privacy
    c) Hugging Face: only if you download further voices via "Download Piper
       voice …"; only the file is fetched, no text is sent.
    d) Installation (sunjindou.de): the setup downloads the offline voice
@@ -51,6 +63,17 @@ As of: 5 December 2026
       No texts, settings or other data are sent.
       To avoid this, use the full setup (offline variant) or choose
       "Online voices only".
+   e) Reports (sunjindou.de): only if you click "Send" in the window "Report
+      a problem or idea". Your description and the technical details shown
+      there (VOXA and Windows version, speech engine and error message,
+      which can contain a few words of your text and file names) are sent
+      encrypted (TLS) to https://sunjindou.de and passed on to the
+      publisher by e-mail. You can change or delete everything first. The
+      web server does not store the report. Against misuse it keeps a hash
+      of your IP address with the time, which is ignored after one day and
+      deleted when the next report arrives.
+      "Post on GitHub" opens your browser with the report filled in; posts
+      there are public.
    After installation the offline voices (Piper, Kokoro) send no data.
    Legal basis, transfer to third countries (e.g. USA) and the roles of the
    providers must be checked by the publisher for the actual publication.
@@ -60,7 +83,7 @@ As of: 5 December 2026
    The publisher does not process any personal data of yours through VOXA
    itself (for the server logs during the download see 4. d and the privacy
    policy of https://sunjindou.de). Requests for information or deletion
-   concerning data at Microsoft or ElevenLabs go to the respective provider;
+   concerning data at one of the providers go to that provider;
    questions to the publisher: info@sunjindou.de. You can delete local data
    yourself at any time (see 3.).
 

@@ -60,8 +60,8 @@ Start: double-click  start.bat
   collapsed with a click. Collapsed, a short summary is shown next to it.
 • "⚙ Options" (top right): set the output folder – optionally VOXA saves
   directly there, without asking and without overwriting anything (files
-  with the same name get "(2)", "(3)" …). Also: ElevenLabs (API key, model,
-  load your own voices), download Piper voices, open the voices folder and
+  with the same name get "(2)", "(3)" …). Also: online providers (API key,
+  model or region, load your voices), download Piper voices, open the voices folder and
   the voice licences.
 • "▶ Preview" reads the first approx. 400 characters (or the selected text).
 • "Create & save …" asks for the location and creates the audio file.
@@ -91,6 +91,19 @@ ElevenLabs        Best quality, needs an API key (elevenlabs.io → Profile →
                   Key and "Load my voices" under ⚙ Options.
                   Costs depend on the number of characters – the character
                   count is shown at the top right.
+Microsoft Azure   Official access to the Microsoft voices. Key and region of a
+                  "Speech" resource (portal.azure.com).
+Google Cloud      Key with the "Cloud Text-to-Speech API" activated
+                  (console.cloud.google.com, billing account required).
+Google Gemini     Key from aistudio.google.com. Text in < > and [ ] would be
+                  performed as a stage direction, so VOXA sends it without
+                  the brackets. The same applies to Fish Audio.
+Fish Audio        Key from fish.audio. Many voices were uploaded by other
+                  users: check whether you may use them before publishing.
+                  Command line: --azure-key, --azure-region, --google-key,
+                  --gemini-key, --gemini-model, --fish-key, --fish-model or
+                  the variables AZURE_SPEECH_KEY, GOOGLE_TTS_API_KEY,
+                  GEMINI_API_KEY, FISH_API_KEY.
 
 
 4. PRONUNCIATION DICTIONARY (pronunciation.txt)
@@ -114,7 +127,7 @@ spelling.
   scene breaks (***, ---, ~~~).
 • "Reuse parts that were already spoken": if you change only one paragraph,
   only that paragraph is spoken again on the next pass (saves time and
-  ElevenLabs credit). The cache is in the folder "cache" and can be deleted
+  credit with paid providers). The cache is in the folder "cache" and can be deleted
   with "Clear cache".
 • "Normalise loudness" brings everything to −16 LUFS – suitable for
   YouTube and audiobook platforms.

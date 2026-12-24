@@ -64,7 +64,7 @@ for %%F in ("VOXA.py" "pyinstaller.spec" "icon.ico" "pronunciation.txt" "edge_vo
         goto :err_missing
     )
 )
-for %%D in ("lang" "ui" "images" "voices") do (
+for %%D in ("lang" "ui" "voices") do (
     if not exist "%ROOT%%%~D\" (
         set "MISSING=%%~D\"
         goto :err_missing

@@ -173,3 +173,5 @@ Only use the lines of the voices that appear in the video:
 
 - **Edge**: unofficial use of the Microsoft Edge read-aloud service – private, non-commercial use only; not covered for published videos.
 - **ElevenLabs**: the free plan may not be used commercially; paid plans include a commercial licence.
+- **Microsoft Azure, Google Cloud, Google Gemini, Fish Audio**: the terms of your account with the provider apply; check them before commercial use, above all with free quotas.
+- **Fish Audio**: many voices were uploaded by other users. Before publishing, check whether you may use the voice – it may imitate a real person.

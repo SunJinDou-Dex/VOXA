@@ -1,5 +1,35 @@
 # VOXA changelog
 
+## 2.0.0 – December 2026
+
+- More voices: "+" below voice 2 adds voices 3, 4 … – each with its own voice, start and end marker.
+  A marked passage may contain passages of other voices.
+- New progress bars: one for the current chapter and, for "Narrate several chapters", one for the whole job.
+- The log box is gone. The log is written to `voxa.log` in the data folder; notes about missing or
+  duplicate markers appear in the message at the end.
+- Opening "Further settings" no longer changes the width of the sidebar.
+- New providers with an API key: Microsoft Azure, Google Cloud, Google Gemini and Fish Audio, for all
+  14 reading languages (⚙ Options → Online providers). "Load my voices" keeps the list after a restart.
+- Fixed: "Cancel" had no effect while a chapter was joined and saved, during the second attempt at failed
+  sections and during a Piper download.
+- Fixed: closing the window ended a running job without asking.
+- Fixed: a new output folder was ignored as long as the options window was open.
+- Fixed: a chapter pasted over an opened file was saved under the old file name.
+- Fixed: a Piper voice was installed even if the download had broken off.
+- Fixed: a text starting with `---` and an empty line lost everything up to the next `---`.
+- Fixed: "Dr.", "Nr." or "13. Mai" ended a sentence (subtitles, long paragraphs).
+- After a lost connection VOXA pauses after 8 failures instead of trying every section first.
+- Connection errors with ElevenLabs are tried again; a damaged key is reported clearly.
+- Command line: `chapter*.md` works on Windows; files with the same name no longer overwrite each other
+  in `--output-dir`; `--format wav` also applies to `-o name` without an extension.
+- Preview files in the temporary folder are deleted after 6 hours.
+- Errors show a short cause in a window of their own. "Send report …" there and "Report a problem or
+  idea …" under ⚙ Options send a report directly to the developer or open a filled-in GitHub post.
+- "Narrate several chapters" offers to skip chapters that already have an up-to-date audio file, and
+  shows the remaining time. The total bar takes the length of the chapters into account.
+- The PC does not go to sleep while VOXA is working.
+- The sign in lines such as "- 10 HP" or "+ 5 Strength" is read instead of being removed as a bullet.
+
 ## 1.0.1 – December 2026 (bug fixes and hardening after a code and security review)
 
 ### Fixed – text that was not read

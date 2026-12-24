@@ -44,10 +44,10 @@ It is made for long texts: chapters of a novel, web novels, scripts, articles. Y
 
 ## What it can do
 
-- 🎙 **Several voices in one text.** A narrator, a separate voice for dialogue in quotation marks, and a second voice for marked passages such as system messages.
+- 🎙 **Several voices in one text.** A narrator, a separate voice for dialogue in quotation marks, and as many more voices as you like for marked passages such as system messages or characters.
 - 🔌 **Works without internet.** The Piper and Kokoro voices run completely on your PC.
 - 🌍 **14 languages** for the interface and for reading: English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian, Turkish, Chinese, Japanese, Korean, Arabic.
-- 📚 **Many chapters at once.** "Narrate several chapters" works through many files, one after the other.
+- 📚 **Many chapters at once.** "Narrate several chapters" works through many files, skips chapters that are already done and shows the remaining time.
 - 📝 **Understands Markdown.** Headings, links, bold text and comments are cleaned up, not read out as symbols.
 - 🗣 **Your own pronunciation.** A simple list (`Gu Tian = Goo Tyen`) fixes names the voice gets wrong.
 - 💬 **Subtitles included.** The `.srt` file matches the audio – ready for a video.
@@ -70,6 +70,7 @@ He looked at his hands. Something had changed.
 - **Voice 1** reads the narration.
 - The **dialogue voice** (optional) reads everything in quotation marks.
 - **Voice 2** reads the part between `[System]` and `[/System]`.
+- **"+"** adds more voices, each with its own start and end marker.
 
 ## The voices
 
@@ -79,6 +80,10 @@ He looked at his hands. Something had changed.
 | **Piper** | not needed | free | 10 languages | 39 voices. Faster than Kokoro. |
 | **Edge** | needed | free | all 14 | Microsoft's neural voices. **Unofficial – private use only** (see below). |
 | **ElevenLabs** | needed | paid | depends on the model | Uses your own ElevenLabs API key. |
+| **Microsoft Azure** | needed | monthly free quota, then paid | all 14 | The official access to the Microsoft voices. Needs a key and a region. |
+| **Google Cloud** | needed | monthly free quota, then paid | all 14 | Chirp 3 HD, WaveNet and more. Google requires a billing account. |
+| **Google Gemini** | needed | free tier, then paid | all 14 | 30 voices. With a free key Google may use your texts to improve its products. |
+| **Fish Audio** | needed | paid, test models free | all 14 | Many voices uploaded by users: check whether you may use a voice before publishing. |
 
 Piper covers German, English, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian and Chinese. The licence of every offline voice is listed in [VOICE-LICENSES.md](VOICE-LICENSES.md) – please check it before you use a voice commercially.
 
@@ -118,11 +123,11 @@ Without options, VOXA uses the settings you last chose in the window.
 
 ## Privacy
 
-VOXA sends no data to the publisher and collects no usage statistics.
+VOXA collects no usage statistics. It sends data to the publisher only if you click "Send" in the window "Report a problem or idea".
 
 - **Piper and Kokoro** work locally. Your text never leaves your PC.
-- **Edge** sends the text to Microsoft, **ElevenLabs** sends the text and your key to ElevenLabs – that is how these services speak it.
-- An ElevenLabs key is stored encrypted for your Windows account.
+- **Edge** sends the text to Microsoft, **ElevenLabs, Microsoft Azure, Google Cloud, Google Gemini and Fish Audio** receive the text and your key when you select them – that is how these services speak it.
+- API keys are stored encrypted for your Windows account.
 
 Details: [PRIVACY.txt](PRIVACY.txt).
 
@@ -154,4 +159,4 @@ The bundled libraries and voices have their own licences: [THIRD-PARTY-NOTICES.t
 
 Made by **SunJinDou** · [sunjindou.de](https://sunjindou.de) · info@sunjindou.de
 
-Found a bug or have an idea? Open an issue or write an e-mail.
+Found a bug or have an idea? Use "Report a problem or idea" under ⚙ Options in VOXA, open an issue or write an e-mail.

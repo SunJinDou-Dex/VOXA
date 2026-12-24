@@ -1,6 +1,6 @@
 # VOXA – release guide (Windows)
 
-As of: 10 December 2026 · version 1.0.1
+As of: 24 December 2026 · version 2.0.0
 
 ## Requirements on the build PC
 
@@ -12,7 +12,7 @@ As of: 10 December 2026 · version 1.0.1
 | Inno Setup | **7.x** | https://jrsoftware.org/isdl.php or `winget install --id JRSoftware.InnoSetup.7 -e` |
 | Disk space | approx. 15 GB free | build environment, `dist`/`Release` (3.6 GB), voice packs (3.4 GB), installers |
 
-The project folder must contain: `VOXA.py`, `icon.ico`, `lang\`, `ui\`, `images\`,
+The project folder must contain: `VOXA.py`, `icon.ico`, `lang\`, `ui\`,
 `voices\` (including `voices\hf-cache\` for Chinese), `pronunciation.txt`, `edge_voices.json`,
 the documents (`README.txt`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `CHANGELOG.md`,
 `PRIVACY.txt`, `VOICE-LICENSES.md`), `tools\` and the build files.
@@ -22,7 +22,7 @@ the documents (`README.txt`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `CHANGELO
 ## Procedure
 
 1. **Version and publisher** in `VOXA.py` (the only place):
-   `APP_VERSION = "1.0.1"`, `APP_PUBLISHER = "…"`. The version information of the EXE files and of
+   `APP_VERSION = "2.0.0"`, `APP_PUBLISHER = "…"`. The version information of the EXE files and of
    the installer is taken from there.
 2. Update `CHANGELOG.md`.
 3. Double-click **`release.bat`** (or `release.bat /nopause` in the command prompt).
@@ -63,8 +63,8 @@ the documents (`README.txt`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `CHANGELO
      in `installer.iss` (with `/` at the end).
 7. Optional: **sign** the EXE files and the setup (code-signing certificate, `signtool sign …`) –
    reduces SmartScreen warnings.
-8. Publish: setup file, SHA-256 checksum (`certutil -hashfile Installer\Voxa-1.0.1-Setup.exe SHA256`)
-   and the source code (GPL, see `LEGAL-REVIEW.md`).
+8. Publish: setup file, SHA-256 checksum (`certutil -hashfile Installer\Voxa-2.0.0-Setup.exe SHA256`)
+   and the source code (GPL).
 
 ## Single steps
 
@@ -87,7 +87,7 @@ Release\
 ├── Voxa.exe                 the program
 ├── voxa-cli.exe             command line / self-test
 ├── _internal\               Python runtime and libraries (PyInstaller)
-├── images\  lang\  ui\  voices\
+├── lang\  ui\  voices\
 ├── icon.ico  pronunciation.txt  edge_voices.json
 ├── README.txt  LICENSE.txt  THIRD-PARTY-NOTICES.txt  CHANGELOG.md  PRIVACY.txt
 ├── VOICE-LICENSES.md
@@ -124,7 +124,7 @@ Only with a reason (security issue, bug, new Python version). Afterwards:
 VOXA is licensed under GPL-3.0-or-later. Whoever passes the installer on must make the source code
 available.
 
-- The repository contains: `VOXA.py`, `lang\`, `ui\`, `images\`, `icon.ico`, `pronunciation.txt`,
+- The repository contains: `VOXA.py`, `lang\`, `ui\`, `icon.ico`, `pronunciation.txt`,
   `edge_voices.json`, `voices\hf-cache\`, `tools\`, all build files and documents.
   `.gitignore` excludes environments, build output, personal data (`settings.json`!) and the large
   voice models (GitHub rejects files over 100 MB).
@@ -132,5 +132,5 @@ available.
   `VOXA.py --download-piper` downloads Piper voices.
 - Release files on GitHub must be smaller than 2 GiB: the web installer fits; the voice packs
   (largest: English Piper approx. 0.94 GB) fit individually as well. The full installer
-  (approx. 3.3 GB) does not – offer it on your own website only (see `LEGAL-REVIEW.md`, section 9).
+  (approx. 3.3 GB) does not – offer it on your own website only.
 - After uploading, add the link to `README.txt` (section 8) and build again.

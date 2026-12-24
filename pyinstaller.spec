@@ -9,7 +9,7 @@ Result: dist/Voxa/
     Voxa.exe          the program (window, no console)
     voxa-cli.exe      the same application as a command-line program (console, e.g. --selftest)
     _internal/        Python runtime and packages (managed by PyInstaller)
-    lang/ ui/ images/ voices/   program resources (VOXA.py finds them next to the EXE)
+    lang/ ui/ voices/   program resources (VOXA.py finds them next to the EXE)
     README.txt LICENSE.txt THIRD-PARTY-NOTICES.txt CHANGELOG.md PRIVACY.txt licenses/ …
 
 Environment variable VOXA_NO_VOICES=1: do not copy the voices (approx. 3.3 GB) – for quick test builds only.
@@ -140,7 +140,7 @@ def copy_dir(name: str) -> None:
     shutil.copytree(ROOT / name, DIST / name, dirs_exist_ok=True, ignore=IGNORE)
 
 
-for folder in ("lang", "ui", "images"):
+for folder in ("lang", "ui"):
     copy_dir(folder)
 if os.environ.get("VOXA_NO_VOICES") == "1":
     print("NOTE: VOXA_NO_VOICES=1 – voices are not copied (test build only!)")

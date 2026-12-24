@@ -110,6 +110,8 @@ Microsoft Edge – read aloud   Through edge-tts, VOXA uses the read-aloud servi
 ElevenLabs                    Only with the user's own account/API key; the user's
                               plan and terms of use apply.
                               https://elevenlabs.io/terms-of-use
+Microsoft Azure, Google Cloud, Only with the user's own account/API key; the
+Google Gemini, Fish Audio     user's plan and the provider's terms of use apply.
 Hugging Face                  Download of further Piper voices at the user's
                               request. https://huggingface.co/terms-of-service
 sunjindou.de                  Download of the voice packs by the web installer.

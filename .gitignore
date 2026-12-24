@@ -9,15 +9,18 @@ Installer/
 __pycache__/
 *.pyc
 
-# personal data (the settings may contain the ElevenLabs key!)
+# personal data (the settings may contain API keys!)
 settings.json
 settings.json.*
 cache/
 error.log
 error.old.log
 output.log
+voxa.log
+online_voices.json
 selftest.txt
 Probe/
+intern/
 # the same files under the names of earlier (German) versions
 einstellungen.json
 einstellungen.json.*

@@ -1,4 +1,4 @@
-VOXA 1.0.1 – Give Text a Voice
+VOXA 2.0.0 – Give Text a Voice
 ===============================
 
 VOXA turns text (pasted, or from .txt/.md files) into a spoken narration and
@@ -20,14 +20,14 @@ Contact:    info@sunjindou.de
 • 8 GB RAM recommended (offline voices Kokoro/Piper).
 • No Python installation needed – everything is included.
 • Internet is needed for installing the offline voices (the setup downloads
-  them from sunjindou.de), for the Edge voices, ElevenLabs, updating the Edge
-  voice list and downloading further Piper voices.
+  them from sunjindou.de), for the Edge voices, the providers with an API key,
+  updating the Edge voice list and downloading further Piper voices.
   Piper and Kokoro voices work completely offline.
 
 
 2. INSTALLATION
 ---------------
-1. Start Voxa-1.0.1-Setup.exe.
+1. Start Voxa-2.0.0-Setup.exe.
 2. Choose the setup language (your Windows language is preselected).
    VOXA later starts in this language; you can change it at any time under
    ⚙ Options.
@@ -38,7 +38,7 @@ Contact:    info@sunjindou.de
 4. Choose the offline voices:
      Recommended        – German (Piper + Kokoro) and English (Kokoro)
      All                – all 39 Piper voices and both Kokoro packs
-     Online voices only – nothing is downloaded (Edge/ElevenLabs only)
+     Online voices only – nothing is downloaded (Edge and providers with an API key)
      Custom             – select single languages
    The setup downloads the selected packs from
    https://sunjindou.de/voxa/voices/v1/ during installation, checks every
@@ -48,8 +48,8 @@ Contact:    info@sunjindou.de
 6. Optionally create a desktop shortcut.
 7. Done – VOXA is in the Start menu.
 
-Without internet: there is also a full setup
-(Voxa-1.0.1-Setup-Offline.exe, approx. 3.3 GB) that contains all voices.
+Without internet: "release.bat /offline" in the source code builds a full
+setup (approx. 3.3 GB) that contains all voices.
 
 Changing the voices later: start the setup again and choose other packs.
 Packs that are already installed are not downloaded again; deselected
@@ -75,10 +75,11 @@ too. Generated audiobooks are never deleted.
                   (see "Note on the Edge voices" below)
     Piper       – free, offline (39 free voices, 10 languages)
     Kokoro      – free, offline, very natural (German, English)
-    ElevenLabs  – your own API key needed (paid, depending on the plan)
+    ElevenLabs, Microsoft Azure, Google Cloud, Google Gemini, Fish Audio
+                – your own API key needed (cost depends on the provider)
 • Voice 1 reads the narration and – optionally separately – dialogue.
   Voice 2 reads text between markers of your choice, e.g.
-  [System] … [/System].
+  [System] … [/System]. "+" adds more voices, each with its own markers.
 • "Preview" reads the first sentences, "Create & save …" the whole text.
 
 Note on the Edge voices
@@ -95,8 +96,10 @@ Note on the Edge voices
   first time.
 
 • "Narrate several chapters …" processes many files one after the other.
-• ⚙ Options: interface language, output folder, ElevenLabs key,
-  download Piper voices, voice licences, data folder.
+  Chapters that already have an up-to-date audio file can be skipped.
+• ⚙ Options: interface language, output folder, online providers (API keys),
+  download Piper voices, voice licences, data folder, report a problem or
+  idea.
 • "Dark mode" switch at the top right.
 
 
@@ -105,14 +108,16 @@ Note on the Edge voices
 Program files (read only):  installation folder, e.g.
                             %LOCALAPPDATA%\Programs\Voxa
 Personal data:              %LOCALAPPDATA%\Voxa
-    settings.json        settings; an ElevenLabs key is encrypted with
+    settings.json        settings; API keys are encrypted with
                          Windows (DPAPI) and readable only for your
                          Windows account
     pronunciation.txt    your pronunciation dictionary
     cache\               parts that were already spoken (can grow large;
                          "Clear cache" in VOXA)
+    online_voices.json   voice lists loaded with "Load my voices"
     voices\              Piper voices you downloaded yourself
     error.log            error details for troubleshooting
+    voxa.log             what VOXA did since the last start
 ⚙ Options → "Data folder" opens this folder.
 Files of earlier VOXA versions with German names (einstellungen.json,
 aussprache.txt, …) are renamed automatically on the first start.
@@ -120,10 +125,12 @@ aussprache.txt, …) are renamed automatically on the first start.
 
 5. PRIVACY IN SHORT
 -------------------
-VOXA itself sends no data to the publisher and contains no usage
-statistics. With the online voices, your text is sent to the respective
-provider for speech output:
-  Edge voices → Microsoft;  ElevenLabs → ElevenLabs (key and text).
+VOXA contains no usage statistics. It sends data to the publisher only
+if you click "Send" in the window "Report a problem or idea". With the
+online voices, your text is sent to the respective provider for speech
+output:
+  Edge voices → Microsoft;  ElevenLabs, Microsoft Azure, Google Cloud,
+  Google Gemini, Fish Audio → the provider you selected (key and text).
 Piper and Kokoro work locally. During installation the web installer
 downloads the selected voice packs from sunjindou.de. Details: PRIVACY.txt.
 
@@ -156,7 +163,8 @@ VOXA is free software under the GNU General Public License, version 3 or
 (at your option) any later version (GPL-3.0-or-later). You may use, share
 and change VOXA – passed-on copies again under the GPL and with source
 code. VOXA comes without any warranty.
-Source code: https://sunjindou.de/programme.html (voxa-1.0.1-source.zip)
+Source code: https://sunjindou.de/programme.html (voxa-2.0.0-source.zip)
+             https://github.com/SunJinDou-Dex/VOXA
 
 LICENSE.txt               full licence text (GPL-3.0)
 THIRD-PARTY-NOTICES.txt   included components, fonts, voices, services

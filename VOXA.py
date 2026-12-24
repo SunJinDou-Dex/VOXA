@@ -19,7 +19,9 @@ VOXA – turns text into a spoken narration and saves it as audio.
       edge        Microsoft Edge neural voices – free, needs internet (unofficial, private use only)
       piper       Piper voices – free, runs completely offline
       kokoro      Kokoro voices – free, offline, very natural (German, English)
-      elevenlabs  ElevenLabs API – needs an API key (costs depend on the plan)
+      elevenlabs, azure, google, gemini, fish
+                  ElevenLabs, Microsoft Azure, Google Cloud, Google Gemini, Fish Audio –
+                  online, each needs an API key (costs depend on the plan)
   * Separate voice for dialogue in quotation marks (optional), voice 2 for marked text
   * Pronunciation dictionary (pronunciation.txt) for names and terms
   * Cleans up Markdown/Obsidian ([[links]], headings, front matter …)
@@ -39,9 +41,13 @@ import asyncio
 import concurrent.futures as cf
 import copy
 import functools
+import glob
 import hashlib
+import http.client
 import importlib.util
+import itertools
 import json
+import math
 import os
 import queue
 import re
@@ -59,6 +65,7 @@ import urllib.request
 import wave
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 try:  # the GUI is optional (the command line works without tkinter)
     import tkinter as tk
@@ -67,7 +74,7 @@ except Exception:  # pragma: no cover
     tk = None
 
 APP_NAME = "VOXA"
-APP_VERSION = "1.0.1"
+APP_VERSION = "2.0.0"
 APP_PUBLISHER = "SunJinDou"             # publisher: version info of the EXE files and the installer
 APP_LICENSE = "GPL-3.0-or-later"
 APP_USER_MODEL_ID = "SunJinDou.VOXA"    # taskbar ID – never change it (shortcuts use it)
@@ -101,9 +108,13 @@ VOICES_DIR = DATA_DIR / "voices"        # voices downloaded by the user (source 
 VOICE_DIRS = [VOICES_DIR] + ([RES_VOICES_DIR] if RES_VOICES_DIR.resolve() != VOICES_DIR.resolve() else [])
 CACHE_DIR = DATA_DIR / "cache"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+REPORT_EMAIL = "info@sunjindou.de"
+REPORT_URL = "https://sunjindou.de/voxa/report.php"
+REPORT_GITHUB = "https://github.com/SunJinDou-Dex/VOXA/issues/new"
 DEFAULT_LEXICON = DATA_DIR / "pronunciation.txt"
 LEXICON_TEMPLATE = APP_DIR / "pronunciation.txt"
 ERROR_LOG = DATA_DIR / "error.log"
+JOB_LOG = DATA_DIR / "voxa.log"         # what VOXA did since the last start
 OUTPUT_LOG = DATA_DIR / "output.log"    # console output of the windowed application
 APP_ICON = next((p for p in (APP_DIR / "icon.ico", UI_DIR / "voxa.ico") if p.is_file()), None)
 
@@ -218,6 +229,10 @@ TEXTS_EN = {
     "engine.piper": "Piper – free, offline",
     "engine.kokoro": "Kokoro – free, offline (German, English)",
     "engine.elevenlabs": "ElevenLabs – API key required",
+    "engine.azure": "Microsoft Azure – API key required",
+    "engine.google": "Google Cloud – API key required",
+    "engine.gemini": "Google Gemini – API key required",
+    "engine.fish": "Fish Audio – API key required",
     "engine.test": "Test tone (no speech)",
     # voice labels
     "g.m": "m",
@@ -257,7 +272,7 @@ TEXTS_EN = {
     "lang.ar": "Arabic",
     "role.narrator": "Voice 1",
     "role.dialog": "Voice 1 dialogue",
-    "role.special": "Voice 2",
+    "role.special": "Voice {n}",
     # errors
     "err.ffmpeg_missing": "FFmpeg was not found. Please run install.bat (installs imageio-ffmpeg) or install FFmpeg.",
     "err.ffmpeg": "FFmpeg error: {detail}",
@@ -270,31 +285,37 @@ TEXTS_EN = {
     "err.piper_voice_missing": "Piper voice '{voice}' not found. Download it via ⚙ Options → “Download Piper voice …” or put the .onnx and .onnx.json files into the 'voices' folder.",
     "err.piper_speaker": "Speaker '{speaker}' does not exist in {model}.",
     "err.piper_name": "'{name}' is not a Piper voice. Voice names look like this: de_DE-thorsten-medium (list: see VOICE-LICENSES.md).",
-    "err.eleven_voices": "ElevenLabs voices could not be loaded (HTTP {code}). Please check the API key.",
-    "err.eleven_unreachable": "ElevenLabs is not reachable: {detail}",
-    "err.eleven_key": "ElevenLabs needs an API key (elevenlabs.io → Profile → API Keys). Enter it under ⚙ Options → ElevenLabs or set ELEVENLABS_API_KEY.",
-    "err.eleven_http": "ElevenLabs error {code}: {hint}{detail}",
-    "err.eleven_401": "Invalid API key. ",
-    "err.eleven_402": "Not enough credits or your plan does not allow this. ",
-    "err.eleven_404": "Unknown voice ID. ",
+    "err.api_voices": "The voices of {name} could not be loaded: {detail}",
+    "err.api_unreachable": "{name} is not reachable: {detail}",
+    "err.api_key": "{name} needs an API key. Enter it under ⚙ Options → Online providers or set the environment variable {env}.",
+    "err.api_region": "Azure also needs the region of your Speech resource, for example westeurope or germanywestcentral. Enter it under ⚙ Options → Online providers.",
+    "err.api_http": "{name} error {code}: {hint}{detail}",
+    "err.api_401": "Invalid API key. ",
+    "err.api_402": "Not enough credits or your plan does not allow this. ",
+    "err.api_403": "This key has no access – the service may not be activated or billing may not be set up. ",
+    "err.api_404": "Unknown voice or model. ",
+    "err.api_429": "Too many requests or the free quota is used up. ",
+    "err.api_empty": "no audio received",
     "err.unknown_engine": "Unknown engine: {engine}",
     "err.segment": "Error in section {n} (“{text}…”): {detail}",
     "err.audio_format": "Unexpected audio format in {file}",
     "err.file_open": "“{file}” is currently open (e.g. in a media player). Please close it and try again.",
     "err.no_text": "No readable text found.",
     "err.details": "{error}\n\n(Details in error.log)",
-    "err.unexpected": "Unexpected error: {error}\n(Details in error.log)",
     "err.no_tk": "tkinter is not available – please install Python from python.org (it includes tkinter).",
     # notes while generating
-    "warn.missing_end": "A {start} marker has no matching {end} – voice 2 reads until the end of the text.",
+    "warn.missing_end": "A {start} marker has no matching {end} – voice {n} reads until the end of the text.",
     "warn.stray_end": "Found {count}× {end} without a preceding {start} – it will be read as normal text.",
-    "warn.voice2_off": "Voice 2 is switched off – voice 1 reads the marked passages (the markers themselves are not read aloud).",
+    "warn.voice2_off": "Voice {n} is switched off – voice 1 reads the marked passages (the markers themselves are not read aloud).",
+    "warn.same_start": "{start} is entered as the start marker of several voices – only voice {n} uses it.",
     "log.batch_retry": "{n} chapter(s) failed – Microsoft is probably slowing down. Waiting {s} seconds, then trying them again …",
     "log.note": "Note: {text}",
     "log.summary": "{segments} sections · {chars} characters · language: {langs} · {engine}",
     "log.voices": "Voices: {voices}",
     "prog.speaking": "Speaking section {done} of {total} …",
     "prog.joining": "Joining audio …",
+    "prog.chapter": "Chapter",
+    "prog.total": "Total",
     "log.saved": "Saved: {file} ({duration})",
     "cli.progress": "{done}/{total} sections spoken",
     "cli.error": "ERROR: {error}",
@@ -313,14 +334,16 @@ TEXTS_EN = {
     "frm.voice1": "Voice 1",
     "lbl.narrator": "Narrator:",
     "lbl.dialogue": "Dialogue “…”:",
-    "frm.voice2_on": "Voice 2 – active",
-    "frm.voice2_off": "Voice 2 – off",
+    "frm.voice2_on": "Voice {n} – active",
+    "frm.voice2_off": "Voice {n} – off",
+    "btn.add_voice": "Add another voice",
+    "tip.remove_voice": "Remove this voice",
     "lbl.voice": "Voice:",
     "lbl.start": "Start:",
     "lbl.end": "End:",
     "info.title": "Voice 2 – how it works",
     "info.tooltip": "Text between “Start” and “End” is read by voice 2 – e.g. [System] Welcome, Host! [/System]. Switch it on or off with the tick next to “Voice 2”. Click for more info.",
-    "info.text": "Voice 2 reads special passages with a different voice – for example system messages in a novel.\n\nHow it works:\nEnter the markers you use in your text or MD file under “Start” and “End”. Everything in between is read by voice 2. The markers themselves are not read aloud and do not appear in the subtitles.\n\nExample (Start: [System]   End: [/System]):\n\n    He opened his eyes.\n    [System] Welcome, Host! You have reached level 2. [/System]\n    “What was that?” he whispered.\n\n• Works in the middle of a paragraph and across several paragraphs.\n• Upper/lower case does not matter ([system] works too).\n• If the end marker is missing, voice 2 reads to the end – you will get a note.\n• Use the tick next to “Voice 2” to switch it on or off. Off = voice 1 reads everything; the markers are still not read aloud.\n• Leave both fields empty = no markers.",
+    "info.text": "Voice 2 reads special passages with a different voice – for example system messages in a novel.\n\nHow it works:\nEnter the markers you use in your text or MD file under “Start” and “End”. Everything in between is read by voice 2. The markers themselves are not read aloud and do not appear in the subtitles.\n\nExample (Start: [System]   End: [/System]):\n\n    He opened his eyes.\n    [System] Welcome, Host! You have reached level 2. [/System]\n    “What was that?” he whispered.\n\n• Works in the middle of a paragraph and across several paragraphs.\n• Upper/lower case does not matter ([system] works too).\n• If the end marker is missing, voice 2 reads to the end – you will get a note.\n• Use the tick next to “Voice 2” to switch it on or off. Off = voice 1 reads everything; the markers are still not read aloud.\n• Leave both fields empty = no markers.\n• Use “+” below to add more voices, each with its own voice and its own markers.",
     "adv.title": "Further settings",
     "adv.tempo": "Tempo {rate} %",
     "adv.subs_on": "subtitles on",
@@ -342,10 +365,9 @@ TEXTS_EN = {
     "status.working": "Working …",
     "status.cancelled": "Cancelled.",
     "status.error": "Error – see message.",
-    "log.welcome": "Welcome! Paste text or open a file, choose a voice, then “Preview” or “Create & save”.",
     "log.voice_replaced": "Note: the voice {old} no longer exists – replaced by {new}.",
-    "log.voice2_on": "Voice 2 is on.",
-    "log.voice2_off": "Voice 2 is off – voice 1 reads everything, the markers are not read aloud.",
+    "log.voice2_on": "Voice {n} is on.",
+    "log.voice2_off": "Voice {n} is off.",
     "hint.edge": "Edge: free neural voices, internet required – unofficial use of Microsoft's read-aloud service: for private, non-commercial use only.",
     "edge.notice_title": "Note on the Edge voices",
     "edge.notice_text": "The Edge voices use the read-aloud service of the Microsoft Edge browser. Microsoft has not officially permitted other programs to use it – this is a legal grey area, and Microsoft can change or block the service at any time.\n\nPlease use the Edge voices only privately and non-commercially – for example not for monetized videos, audiobooks you sell or advertising.\n\nFor commercial purposes: Piper or Kokoro voices (observe the licenses in VOICE-LICENSES.md) or a paid service such as ElevenLabs.\n\nYou use the Edge voices at your own responsibility. Please confirm that you have read this note.",
@@ -355,7 +377,7 @@ TEXTS_EN = {
     "hint.kokoro": "Kokoro: very natural offline voices (German: Thorsten, English: 28 voices) – no internet needed.",
     "hint.kokoro_none": "Kokoro only has German and English voices so far – for {lang} please choose Edge or Piper.",
     "err.kokoro_missing": "Kokoro is not fully installed (onnxruntime, misaki, phonemizer-fork, espeakng-loader). Please run install.bat again.",
-    "hint.elevenlabs": "ElevenLabs: enter your API key under ⚙ Options – “Load my voices” is there too.",
+    "hint.online": "{name}: enter your API key under ⚙ Options – “Load my voices” is there too.",
     "log.edge_offline": "The Edge voice list could not be updated (offline?) – using the saved list.",
     "log.error": "ERROR: {error}",
     # files / dialogs
@@ -379,8 +401,8 @@ TEXTS_EN = {
     "dlg.save_audio": "Save audio as",
     "dlg.choose_chapters": "Choose chapter files",
     "dlg.target_folder": "Target folder for the audio files",
-    "log.eleven_loaded": "{n} ElevenLabs voices loaded.",
-    "log.eleven_loaded_hidden": "{n} ElevenLabs voices loaded – they appear as soon as “ElevenLabs” is selected as the speech engine at the top.",
+    "log.voices_loaded": "{n} {name} voices loaded.",
+    "log.voices_loaded_hidden": "{n} {name} voices loaded – they appear as soon as “{name}” is selected as the speech engine at the top.",
     "dlg.piper_title": "Download Piper voice",
     "dlg.piper_prompt": "Name of the voice. Free to use (incl. YouTube) are e.g.:\n   de_DE-thorsten-medium   (German, male)\n   de_DE-kerstin-medium    (German, female)\n   en_GB-cori-high            (English UK, female)\n   en_US-norman-medium   (English US, male)\n\nAll checked voices: see VOICE-LICENSES.md.\nCheck the licence of any other voice first!",
     "log.piper_loading": "Downloading Piper voice {name} … (approx. 20–120 MB)",
@@ -403,7 +425,15 @@ TEXTS_EN = {
     "lbl.api_key": "API key:",
     "lbl.model": "Model:",
     "btn.load_voices": "Load my voices",
-    "opt.eleven_help": "You will find the key on elevenlabs.io under Profile → API Keys. It is stored in settings.json – so do not pass that file on.",
+    "opt.online_section": "Online providers",
+    "lbl.provider": "Provider:",
+    "lbl.region": "Region:",
+    "opt.help_elevenlabs": "You will find the key on elevenlabs.io under Profile → API Keys.",
+    "opt.help_azure": "Official Microsoft access to the voices you know from Edge. In the Azure portal (portal.azure.com) create a “Speech” resource; key and region are listed there under “Keys and Endpoint”.",
+    "opt.help_google": "In the Google Cloud console (console.cloud.google.com) activate the “Cloud Text-to-Speech API” and create an API key under “Credentials”. Google requires a billing account for this.",
+    "opt.help_gemini": "You will find the key on aistudio.google.com under “Get API key”. With a free key Google may use your texts to improve its products.",
+    "opt.help_fish": "You will find the key on fish.audio under Developers → API Keys. Many voices there were uploaded by other users: before publishing, check whether you may use the voice.",
+    "opt.key_note": "Your text is sent to the provider, which may charge for it. Keys are stored encrypted for your Windows account.",
     "btn.piper_dl": "Download Piper voice …",
     "btn.voices_folder": "Voices folder",
     "btn.data_folder": "Data folder",
@@ -414,6 +444,30 @@ TEXTS_EN = {
     "msg.folder_missing": "This folder does not exist:\n{path}\n\nCreate it now?",
     "msg.folder_failed": "The folder could not be created:\n{error}",
     "msg.need_folder": "Please enter an output folder for “Save there directly”.",
+    "msg.close_busy": "VOXA is still working. Cancel the job and close?",
+    "cause.offline": "{name} is not reachable. Please check your internet connection.",
+    "cause.server": "{name} reported an error ({code}).",
+    "cause.ffmpeg": "The audio file could not be created.",
+    "cause.unexpected": "An unexpected error occurred.",
+    "err.title": "Something went wrong",
+    "btn.ok": "OK",
+    "btn.report": "Send report …",
+    "btn.report_option": "Report a problem or idea …",
+    "btn.report_send": "Send",
+    "btn.report_github": "Post on GitHub …",
+    "report.title": "Report a problem or idea",
+    "report.describe": "What happened, or what should be improved?",
+    "report.details": "Technical details (you can edit or delete them):",
+    "report.note": "“Send” transmits the text above to the developer of VOXA (sunjindou.de) and nothing else. Posts on GitHub are public and need a GitHub account.",
+    "report.sent": "Thank you! The report has been sent.",
+    "report.send_failed": "The report could not be sent. Please try again later or post it on GitHub.",
+    "report.paste": "Please paste the report here (Ctrl+V).",
+    "report.open_failed": "It could not be opened. The report is in the clipboard – please send it to {email}.",
+    "report.empty": "Please describe the problem or idea first.",
+    "msg.batch_existing": "{n} of {total} chapters already have an up-to-date audio file in this folder.\n\nSkip them?",
+    "msg.batch_skipped": "{n} chapter(s) skipped because they were already narrated.",
+    "prog.left": "{time} left",
+    "prog.left_soon": "almost done",
     "msg.busy": "Please wait until the current job has finished.",
     "opt.not_set": "(not set)",
     "log.options_saved": "Options saved. Output folder: {folder}",
@@ -470,7 +524,12 @@ def engine_label(key: str) -> str:
     return T(f"engine.{key}")
 
 
-ENGINE_SHORT = {"edge": "Edge", "piper": "Piper", "kokoro": "Kokoro", "elevenlabs": "ElevenLabs", "test": "Test"}
+ENGINE_SHORT = {"edge": "Edge", "piper": "Piper", "kokoro": "Kokoro", "elevenlabs": "ElevenLabs",
+                "azure": "Microsoft Azure", "google": "Google Cloud", "gemini": "Google Gemini", "fish": "Fish Audio",
+                "test": "Test"}
+# providers with an API key: engine → environment variable that can hold the key
+ONLINE_KEYS = {"elevenlabs": "ELEVENLABS_API_KEY", "azure": "AZURE_SPEECH_KEY", "google": "GOOGLE_TTS_API_KEY",
+               "gemini": "GEMINI_API_KEY", "fish": "FISH_API_KEY"}
 
 
 class Cancelled(Exception):
@@ -478,7 +537,20 @@ class Cancelled(Exception):
 
 
 class NarrationError(Exception):
-    """Understandable error message for the user."""
+    """Understandable error message for the user. short: the cause in one sentence, without technical details."""
+
+    def __init__(self, message: str = "", short: str = ""):
+        super().__init__(message)
+        self.short = short
+
+
+def short_cause(e: BaseException) -> str:
+    """What the error window shows; the full message is in the log and in the report."""
+    while isinstance(e.__cause__, NarrationError):       # "Error in section 5 …": the reason is inside
+        e = e.__cause__
+    if isinstance(e, NarrationError):
+        return e.short or " ".join(split_sentences(str(e))[:2])
+    return " ".join(filter(None, [T("cause.unexpected"), getattr(e, "strerror", None)]))
 
 
 class FatalNarrationError(NarrationError):
@@ -511,6 +583,26 @@ def _migrate_voices(voices) -> dict:
     return out or {k: _empty_voices() for k in ("edge", "piper", "elevenlabs")}
 
 
+class MarkedVoice(NamedTuple):
+    """A voice that reads the text between two markers."""
+    n: int              # number shown to the user (2, 3, …)
+    role: str           # key in Settings.voices: special | special3 | special4 …
+    start: str
+    end: str
+    enabled: bool
+
+
+def _clean_extra_voices(items: list) -> list[dict]:
+    """Drops everything unusable from a hand-edited settings file."""
+    out: dict[str, dict] = {}
+    for x in items:
+        if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("role", "start", "end")) \
+                and re.fullmatch(r"special\d+", x["role"]):
+            out.setdefault(x["role"], {"role": x["role"], "start": x["start"], "end": x["end"],
+                                       "enabled": x.get("enabled") is not False})
+    return list(out.values())
+
+
 @dataclass
 class Settings:
     engine: str = "edge"
@@ -527,6 +619,13 @@ class Settings:
     lexicon_path: str = ""
     elevenlabs_key: str = ""
     elevenlabs_model: str = "eleven_multilingual_v2"
+    azure_key: str = ""
+    azure_region: str = ""
+    google_key: str = ""
+    gemini_key: str = ""
+    gemini_model: str = "gemini-3.8-flash-tts"
+    fish_key: str = ""
+    fish_model: str = "s3-pro"
     last_dir: str = ""
     dark_mode: bool | None = None   # None = follow the Windows setting
     special_enabled: bool = True    # voice 2 on/off
@@ -535,7 +634,14 @@ class Settings:
     panel_open: bool = True         # "More settings" panel expanded
     special_start: str = "[System]" # voice 2 reads the text between these markers
     special_end: str = "[/System]"
+    extra_voices: list = field(default_factory=list)   # voices 3, 4 …: {"role", "start", "end", "enabled"}
     edge_notice_ok: bool = False    # note "Edge voices unofficial – private use only" confirmed once
+
+    def marked_voices(self) -> list[MarkedVoice]:
+        """Voice 2 and all voices added by the user."""
+        return [MarkedVoice(2, "special", self.special_start.strip(), self.special_end.strip(), self.special_enabled)] + [
+            MarkedVoice(n, x["role"], x["start"].strip(), x["end"].strip(), x["enabled"])
+            for n, x in enumerate(self.extra_voices, 3)]
 
     def voice_for(self, engine: str, lang: str, role: str) -> str:
         return (self.voices.get(engine, {}).get(lang, {}).get(role) or "").strip()
@@ -564,10 +670,12 @@ class Settings:
                 s.rate = max(-50, min(50, s.rate))
                 s.paragraph_pause = max(0, min(MAX_PAUSE_MS, s.paragraph_pause))
                 s.fmt = s.fmt if s.fmt in ("mp3", "wav") else "mp3"
-                enc = data.get("elevenlabs_key_dpapi")
-                if enc and isinstance(enc, str):
-                    s.elevenlabs_key = unprotect_secret(enc) or ""
+                for k in ONLINE_KEYS:
+                    enc = data.get(f"{k}_key_dpapi")
+                    if enc and isinstance(enc, str):
+                        setattr(s, f"{k}_key", unprotect_secret(enc) or "")
                 s.voices = _migrate_voices(s.voices)
+                s.extra_voices = _clean_extra_voices(s.extra_voices)
                 lex = Path(s.lexicon_path) if s.lexicon_path else None
                 if lex and lex.name == "aussprache.txt" and not lex.exists() \
                         and lex.with_name("pronunciation.txt").exists():
@@ -580,22 +688,23 @@ class Settings:
                     shutil.copyfile(SETTINGS_FILE, SETTINGS_FILE.with_suffix(".json.broken"))
                 except OSError:
                     pass
-        if not s.elevenlabs_key:
-            s.elevenlabs_key = os.environ.get("ELEVENLABS_API_KEY", "")
+        for k, env in ONLINE_KEYS.items():
+            if not getattr(s, f"{k}_key"):
+                setattr(s, f"{k}_key", os.environ.get(env, ""))
         return s
 
     def save(self) -> None:
         data = asdict(self)
-        key = data.pop("elevenlabs_key", "")
-        data["elevenlabs_key"] = ""
-        if key and key != os.environ.get("ELEVENLABS_API_KEY"):   # never save a key from the environment variable
-            enc = protect_secret(key)
-            if enc:
-                data["elevenlabs_key_dpapi"] = enc       # encrypted, readable only for this Windows account
-            elif os.name != "nt":
-                data["elevenlabs_key"] = key             # not Windows: plain text
-            else:                                        # Windows refused to encrypt: rather ask again than store it openly
-                write_error_log("ElevenLabs key not saved: Windows could not encrypt it (DPAPI).")
+        for k, env in ONLINE_KEYS.items():
+            key, data[f"{k}_key"] = data[f"{k}_key"], ""
+            if key and key != os.environ.get(env):       # never save a key from the environment variable
+                enc = protect_secret(key)
+                if enc:
+                    data[f"{k}_key_dpapi"] = enc         # encrypted, readable only for this Windows account
+                elif os.name != "nt":
+                    data[f"{k}_key"] = key               # not Windows: plain text
+                else:                                    # Windows refused to encrypt: rather ask again than store it openly
+                    write_error_log(f"{ENGINE_SHORT[k]} key not saved: Windows could not encrypt it (DPAPI).")
         try:
             ensure_data_dir()
             tmp = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
@@ -712,7 +821,8 @@ def has_speakable(s: str) -> bool:
 
 
 def _strip_frontmatter(text: str) -> str:
-    m = re.match(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", text, re.S)
+    # a blank line right after "---" is a scene break, not front matter
+    m = re.match(r"\A---[ \t]*\n(?![ \t]*\n)(.*?)\n---[ \t]*(?:\n|\Z)", text, re.S)
     if m and all(re.match(r"^(\s*$|\s+\S|-\s|[\w\- \"']+\s*:)", ln) for ln in m.group(1).split("\n")):
         return text[m.end():]
     return text
@@ -754,42 +864,66 @@ def clean_document(raw: str, clean_md: bool = True) -> str:
     return text
 
 
-def split_special(text: str, start: str, end: str) -> tuple[list[tuple[bool, str, bool]], list[str]]:
-    """Splits text at the markers for voice 2.
-    Returns [(is_special, text, in_same_paragraph_as_before)] and any warnings."""
-    start, end = (start or "").strip(), (end or "").strip()
-    if not start or not end:
-        return [(False, text, False)], []
-    s_re, e_re = re.compile(re.escape(start), re.I), re.compile(re.escape(end), re.I)
-    parts: list[tuple[bool, str]] = []
-    pos, special = 0, False
-    while True:
-        m = (e_re if special else s_re).search(text, pos)
-        if not m:
-            parts.append((special, text[pos:]))
-            break
-        parts.append((special, text[pos:m.start()]))
-        pos, special = m.end(), not special
-    warnings = []
-    if special:
-        warnings.append(T("warn.missing_end", start=start, end=end))
-    stray = sum(len(e_re.findall(t)) for sp, t in parts if not sp)
-    if stray:
-        warnings.append(T("warn.stray_end", count=stray, start=start, end=end))
+def split_special(text: str, marks: list[MarkedVoice]) -> tuple[list[tuple[str, str, bool]], list[str]]:
+    """Splits text at the markers of the marked voices. A marked passage may contain passages of other voices.
+    Returns [(role or "", text, in_same_paragraph_as_before)] and any warnings."""
+    warnings: list[str] = []
+    starts: dict[str, MarkedVoice] = {}
+    for m in sorted(marks, key=lambda m: not m.enabled):       # same start marker: an active voice wins
+        if m.start and m.end:
+            first = starts.setdefault(m.start.lower(), m)
+            if first is not m and m.enabled:
+                warnings.append(T("warn.same_start", start=m.start, n=first.n))
+    if not starts:
+        return [("", text, False)], []
+    used = list(starts.values())
+    ends = {m.end.lower() for m in used}
+    # longest first, so that "<<" is not read as "<"
+    tokens = sorted({t for m in used for t in (m.start, m.end)}, key=len, reverse=True)
+    parts: list[tuple[str, str]] = []
+    pos, stack, missing = 0, [], []
+    stray: dict[str, int] = {}
+
+    def role() -> str:              # a switched-off voice leaves its passage to the voice around it
+        return next((m.role for m in reversed(stack) if m.enabled), stack[-1].role if stack else "")
+    for t in re.finditer("|".join(map(re.escape, tokens)), text, re.I):
+        key = t.group().lower()
+        i = next((i for i in reversed(range(len(stack))) if stack[i].end.lower() == key), None)
+        if i is not None:
+            missing += stack[i + 1:]                           # passages inside that were never closed
+            new = stack[:i]
+        elif key in starts and starts[key] not in stack:
+            new = stack + [starts[key]]
+        else:                                                  # stays normal text
+            if key in ends:
+                stray[key] = stray.get(key, 0) + 1
+            continue
+        parts.append((role(), text[pos:t.start()]))
+        stack, pos = new, t.end()
+    parts.append((role(), text[pos:]))
+    missing += stack
+    for m in used:
+        if m.enabled and m in missing:
+            warnings.append(T("warn.missing_end", start=m.start, end=m.end, n=m.n))
+        count = stray.pop(m.end.lower(), 0) if m.enabled else 0
+        if count:
+            warnings.append(T("warn.stray_end", count=count, start=m.start, end=m.end))
+    parts = [(role, t) for role, t in parts if t.strip() or "\n" in t]     # "[/A] [B]" stays one paragraph
     out = []
-    for i, (sp, t) in enumerate(parts):
+    for i, (role, t) in enumerate(parts):
         inline = False
         if i > 0:
             prev = parts[i - 1][1]
             prev_break = (not prev.strip()) or prev.rstrip(" \t").endswith("\n")
             cur_break = (not t.strip()) or t.lstrip(" \t").startswith("\n")
             inline = not prev_break and not cur_break
-        out.append((sp, t, inline))
+        out.append((role, t, inline))
     return out, warnings
 
 
-def parse_blocks(raw: str, clean_md: bool = True, whole_document: bool = True) -> list[tuple[str, str]]:
-    """Splits text into blocks: ("heading"|"para"|"break", text)."""
+def parse_blocks(raw: str, clean_md: bool = True, whole_document: bool = True,
+                 marked: bool = False) -> list[tuple[str, str]]:
+    """Splits text into blocks: ("heading"|"para"|"break", text). marked: text of voice 2, 3 …"""
     text = clean_document(raw, clean_md) if whole_document else raw
 
     blocks: list[tuple[str, str]] = []
@@ -826,6 +960,9 @@ def parse_blocks(raw: str, clean_md: bool = True, whole_document: bool = True) -
                 s = ", ".join(c for c in (clean_inline(x) for x in s.strip("|").split("|")) if c)
             s = re.sub(r"^(>\s*)+", "", s)                                 # quotes/callouts
             s = re.sub(r"^\[![\w-]+\][+-]?\s*", "", s)
+            # "- 10 HP", "+ 5 Strength" in system messages: a sign, not a list bullet
+            s = re.sub(r"^([-+])\s+(?=\d)" if marked else r"^(?:(\+)\s+(?=\d)|(-)\s+(?=\d+\s*(?:%|[A-Z]{2,}\b)))",
+                       lambda m: m[0].strip(), s)
             # list bullets; numbers stay and are read ("3. Mai", "1984." at the start of a paragraph)
             s, item = re.subn(r"^[-*+]\s+(\[[ xX]\]\s+)?", "", s)
             s = clean_inline(s)
@@ -860,8 +997,9 @@ def split_sentences(text: str) -> list[str]:
         if i + 1 < len(parts):
             cur += parts[i + 1]
             nxt = (parts[i + 2] if i + 2 < len(parts) else "").lstrip()[:1]
-            # "z. B.", "J. K." – not the end of a sentence (only the end of cur is looked at: fast)
-            abbrev = re.search(r"(?:^|\s)\w\.\s*$", cur[-(len(parts[i + 1]) + 2):])
+            # "z. B.", "Dr. Weber", "3. Mai" – not the end of a sentence (only the end of cur is looked at: fast)
+            abbrev = re.search(r"(?:^|[\s(„“\"])(?:\w|\d\d|Dr|Nr|Prof|Hr|Fr|St|Mr|Mrs|Ms|ca|bzw|usw|vgl)\.\s*$",
+                               cur[-(len(parts[i + 1]) + 6):])
             if nxt and not nxt.islower() and not abbrev:
                 out.append(cur.strip())
                 cur = ""
@@ -998,13 +1136,26 @@ def ffmpeg_exe() -> str:
     return exe
 
 
-def run_ffmpeg(args: list[str]) -> None:
+def run_ffmpeg(args: list[str], cancel: threading.Event | None = None) -> None:
     cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *args]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", creationflags=flags)
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                          errors="replace", creationflags=flags) as p:
+        while True:
+            try:
+                err = p.communicate(timeout=0.3)[1]
+                break
+            except subprocess.TimeoutExpired:
+                if cancel and cancel.is_set():
+                    p.kill()
+                    p.wait()
+                    raise Cancelled()
+            except BaseException:
+                p.kill()
+                raise
     if p.returncode != 0:
-        raise NarrationError(T("err.ffmpeg", detail=p.stderr.strip()[-600:] or f"Code {p.returncode}"))
+        raise NarrationError(T("err.ffmpeg", detail=err.strip()[-600:] or f"Code {p.returncode}"),
+                             T("cause.ffmpeg"))
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -1054,6 +1205,11 @@ class Engine:
             if vid != not_this and vid.split("#")[0] != base:
                 return vid
         return not_this
+
+    def unused_voice(self, lang: str, used: list[str]) -> str:
+        """Default for a marked voice: differs from the narrator (used[0]) and, if possible, from the other voices."""
+        v = self.other_voice(lang, used[0])
+        return v if v not in used else next((x for x, _ in self.voices(lang) if x not in used), v)
 
     def validate(self, voices: set[str]) -> None:
         missing = sorted(v for v in voices if self.available(v) is False)
@@ -1268,7 +1424,7 @@ class EdgeEngine(Engine):
                 self.wait((2.5 if no_audio else 1.5) * (attempt + 1))
         if no_audio:       # connected, but the voice fails on this text
             raise NarrationError(T("err.edge_noaudio", voice=voice))
-        raise NarrationError(T("err.edge_noanswer", voice=voice, detail=last))
+        raise NarrationError(T("err.edge_noanswer", voice=voice, detail=last), T("cause.offline", name="Edge"))
 
 
 # Freely usable Piper voices (also commercially, e.g. YouTube) – checked Nov. 2026:
@@ -1331,7 +1487,7 @@ def piper_gender(vid: str) -> str | None:
 PIPER_NAME_RE = re.compile(r"[a-z]{2,3}_[A-Z]{2}-[\w-]+-(?:x_low|low|medium|high)")
 
 
-def download_piper_voice(name: str, dest: Path = VOICES_DIR) -> None:
+def download_piper_voice(name: str, dest: Path = VOICES_DIR, cancel: threading.Event | None = None) -> None:
     """Download a Piper voice (also names with special characters such as "tugão")."""
     if not PIPER_NAME_RE.fullmatch(name):
         raise NarrationError(T("err.piper_name", name=name))
@@ -1345,12 +1501,23 @@ def download_piper_voice(name: str, dest: Path = VOICES_DIR) -> None:
         tmp = target.with_name(target.name + ".part")
         try:
             with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
+                while chunk := r.read(1 << 18):
+                    if cancel and cancel.is_set():
+                        raise Cancelled()
+                    f.write(chunk)
+                size = r.headers.get("Content-Length")
+            if size and tmp.stat().st_size != int(size):       # connection lost: Python reports no error
+                raise NarrationError(T("err.api_unreachable", name="huggingface.co",
+                                       detail=f"{tmp.stat().st_size} / {size} bytes"),
+                                     T("cause.offline", name="huggingface.co"))
             tmp.replace(target)
         except urllib.error.HTTPError as e:
             if e.code == 404:                   # well-formed name, but Piper has no such voice
                 raise NarrationError(T("err.piper_name", name=name)) from e
             raise
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            raise NarrationError(T("err.api_unreachable", name="huggingface.co", detail=e),
+                                 T("cause.offline", name="huggingface.co")) from e
         finally:
             tmp.unlink(missing_ok=True)         # no half-downloaded file stays behind
 
@@ -1649,55 +1816,156 @@ class KokoroEngine(Engine):
             w.writeframes(pcm.tobytes())
 
 
-ELEVEN_PRESET = [
-    ("JBFqnCBsd6RMkjVDRZzb", "George"),
-    ("EXAVITQu4vr4xnSDxMaL", "Sarah"),
-    ("pNInz6obpgDQGcFmaJgB", "Adam"),
-    ("onwK4e9ZLuTAKqWW03F9", "Daniel"),
-    ("21m00Tcm4TlvDq8ikWAM", "Rachel"),
-]
+ONLINE_VOICES_FILE = DATA_DIR / "online_voices.json"    # voice lists loaded with "Load my voices"
 
 
-class ElevenLabsEngine(Engine):
-    key = "elevenlabs"
-    label = "ElevenLabs"
+def _no_tags(text: str) -> str:
+    """Gemini and Fish Audio perform <…> and […] as stage directions instead of reading them."""
+    return re.sub(r"[<>\[\]]", " ", text)
+
+
+class OnlineEngine(Engine):
+    """Provider with an API key. A voice is stored as [ID, name, language or "" for all, "m"/"f"/""]."""
     ext = ".mp3"
     concurrency = 2
-    API = "https://api.elevenlabs.io/v1"
-    MODELS = ["eleven_multilingual_v2", "eleven_v3", "eleven_flash_v2_5", "eleven_turbo_v2_5"]
-    _voice_list: list | None = None
+    MODELS: list[str] = []
+    _lists: dict | None = None       # engine → loaded voices (kept in online_voices.json)
 
-    def _request(self, method: str, path: str, body=None, timeout: int = 180):
-        data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(self.API + path, data=data, method=method, headers={
-            "xi-api-key": (self.settings.elevenlabs_key or "").strip(),
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg, application/json",
-        })
-        return urllib.request.urlopen(req, timeout=timeout)
+    @property
+    def api_key(self) -> str:
+        return getattr(self.settings, f"{self.key}_key").strip()
 
-    def fetch_voices(self) -> list[tuple[str, str]]:
-        self.check()
+    def _auth(self) -> dict:
+        raise NotImplementedError
+
+    def _load(self) -> list:
+        """Ask the provider for its voices."""
+        raise NotImplementedError
+
+    def _preset(self, lang: str) -> list:
+        """Voices offered before the list has been loaded."""
+        return []
+
+    def _call(self, url: str, body=None, headers: dict | None = None, attempts: int = 5, timeout: int = 180) -> bytes:
+        """One request; busy servers and connection errors are tried again."""
+        name = ENGINE_SHORT[self.key]
+        if body is not None and not isinstance(body, bytes):
+            body = json.dumps(body).encode("utf-8")
+        last = ""
+        for attempt in range(attempts):
+            if self.stop is not None and self.stop.is_set():
+                raise Cancelled()
+            pause = 3 * (attempt + 1)
+            req = urllib.request.Request(url, data=body, headers={
+                "Content-Type": "application/json", "User-Agent": "VOXA", **self._auth(), **(headers or {})})
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    data = r.read()
+                if data:
+                    return data
+                last = T("err.api_empty")
+            except urllib.error.HTTPError as e:
+                raw = e.read().decode("utf-8", "replace")
+                temporary = e.code in (429, 500, 502, 503, 504)
+                if temporary and attempt < attempts - 1:
+                    if e.code == 429:                # free plans allow only a few requests per minute
+                        wait = str(e.headers.get("Retry-After", "") if e.headers else "")
+                        pause = min(60, int(wait)) if wait.isdecimal() else 10 * (attempt + 1)
+                    self.wait(pause)
+                    continue
+                code = 401 if "API_KEY_INVALID" in raw else e.code         # Google answers 400
+                hint = T(f"err.api_{code}") if code in (401, 402, 403, 404, 429) else ""
+                # wrong key, no credits, unknown voice, quota used up: the other sections would fail the same way
+                raise (FatalNarrationError if hint else NarrationError)(
+                    T("err.api_http", name=name, code=e.code, hint=hint, detail=self._detail(raw)),
+                    f"{name}: {hint.strip()}" if hint else T("cause.server", name=name, code=e.code))
+            except (OSError, http.client.HTTPException) as e:       # includes URLError and timeouts
+                last = str(getattr(e, "reason", "") or e) or type(e).__name__
+            if attempt < attempts - 1:
+                self.wait(pause)
+        raise NarrationError(T("err.api_unreachable", name=name, detail=last), T("cause.offline", name=name))
+
+    @staticmethod
+    def _detail(raw: str) -> str:
+        """The readable part of an error answer."""
         try:
-            with self._request("GET", "/voices", timeout=30) as r:
-                data = json.load(r)
-        except urllib.error.HTTPError as e:
-            raise NarrationError(T("err.eleven_voices", code=e.code))
-        except urllib.error.URLError as e:
-            raise NarrationError(T("err.eleven_unreachable", detail=e.reason))
-        ElevenLabsEngine._voice_list = [(v["voice_id"], v.get("name") or v["voice_id"])
-                                        for v in data.get("voices", [])]
-        return ElevenLabsEngine._voice_list
-
-    def voices(self, lang):
-        return list(ElevenLabsEngine._voice_list or ELEVEN_PRESET)
-
-    def cache_tag(self):
-        return f"rate={self.settings.rate};model={self.settings.elevenlabs_model}"
+            d = json.loads(raw)
+            d = d[0] if isinstance(d, list) else d
+            d = d.get("error") or d.get("detail") or d
+            return str(d.get("message") or raw)[:300]
+        except (ValueError, AttributeError, IndexError):
+            return raw[:300]
 
     def check(self):
-        if not (self.settings.elevenlabs_key or "").strip():
-            raise NarrationError(T("err.eleven_key"))
+        if not self.api_key:
+            raise NarrationError(T("err.api_key", name=ENGINE_SHORT[self.key], env=ONLINE_KEYS[self.key]))
+        if not re.fullmatch(r"[!-~]+", self.api_key):        # e.g. a sentence copied along with the key
+            raise NarrationError(T("err.api_http", name=ENGINE_SHORT[self.key], code=401, hint=T("err.api_401"), detail=""),
+                                 f"{ENGINE_SHORT[self.key]}: {T('err.api_401').strip()}")
+
+    def fetch_voices(self) -> list:
+        self.check()
+        try:
+            voices = self._load()
+        except (ValueError, KeyError, TypeError, AttributeError) as e:      # unexpected answer
+            raise NarrationError(T("err.api_voices", name=ENGINE_SHORT[self.key], detail=f"{type(e).__name__}: {e}"),
+                                 T("cause.unexpected"))
+        lists = {**self._loaded(), self.key: voices}
+        OnlineEngine._lists = lists
+        try:
+            ensure_data_dir()
+            ONLINE_VOICES_FILE.write_text(json.dumps(lists, ensure_ascii=False), encoding="utf-8")
+        except (OSError, SystemExit) as e:
+            write_error_log(f"Voice list not saved: {e!r}")
+        return voices
+
+    @staticmethod
+    def _loaded() -> dict:
+        if OnlineEngine._lists is None:
+            OnlineEngine._lists = {}
+            try:
+                data = json.loads(ONLINE_VOICES_FILE.read_text(encoding="utf-8"))
+                OnlineEngine._lists = {k: [v for v in vs if len(v) == 4 and all(isinstance(x, str) for x in v)]
+                                       for k, vs in data.items()}
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        return OnlineEngine._lists
+
+    def voices(self, lang):
+        mine = [v for v in self._loaded().get(self.key, []) if v[2].split("-")[0] in ("", lang)]
+        out, seen = [], set()
+        for vid, name, loc, gender in mine or self._preset(lang):
+            if vid in seen:         # own voices that are also in the list of the language
+                continue
+            seen.add(vid)
+            bits = [T(f"g.{gender}")] if gender in ("m", "f") else []
+            if loc in EDGE_REGION:
+                bits.append(T(EDGE_REGION[loc]))
+            out.append((vid, f"{name} ({', '.join(bits)})" if bits else name))
+        return out
+
+    def cache_tag(self):
+        model = f";model={getattr(self.settings, f'{self.key}_model')}" if self.MODELS else ""
+        return f"rate={self.settings.rate}{model}"
+
+
+class ElevenLabsEngine(OnlineEngine):
+    key = "elevenlabs"
+    label = "ElevenLabs"
+    API = "https://api.elevenlabs.io/v1"
+    MODELS = ["eleven_multilingual_v2", "eleven_v3", "eleven_flash_v2_5", "eleven_turbo_v2_5"]
+
+    def _auth(self):
+        return {"xi-api-key": self.api_key}
+
+    def _preset(self, lang):
+        return [("JBFqnCBsd6RMkjVDRZzb", "George", "", ""), ("EXAVITQu4vr4xnSDxMaL", "Sarah", "", ""),
+                ("pNInz6obpgDQGcFmaJgB", "Adam", "", ""), ("onwK4e9ZLuTAKqWW03F9", "Daniel", "", ""),
+                ("21m00Tcm4TlvDq8ikWAM", "Rachel", "", "")]
+
+    def _load(self):
+        return [[v["voice_id"], v.get("name") or v["voice_id"], "", ""]
+                for v in json.loads(self._call(f"{self.API}/voices", attempts=1, timeout=30)).get("voices", [])]
 
     def synth(self, text, voice, lang, out_path):
         model = self.settings.elevenlabs_model or "eleven_multilingual_v2"
@@ -1707,29 +1975,182 @@ class ElevenLabsEngine(Engine):
             body["voice_settings"]["speed"] = round(min(1.2, max(0.7, 1 + self.settings.rate / 100)), 2)
         if model in ("eleven_flash_v2_5", "eleven_turbo_v2_5"):
             body["language_code"] = lang
-        last = ""
-        for attempt in range(4):
-            try:
-                # quote: a voice ID is one path segment – "/" or "?" in it must not change the address
-                with self._request("POST", f"/text-to-speech/{urllib.parse.quote(voice, safe='')}"
-                                           "?output_format=mp3_44100_128", body) as r:
-                    out_path.write_bytes(r.read())
-                return
-            except urllib.error.HTTPError as e:
-                detail = e.read().decode("utf-8", "replace")[:300]
-                temporary = e.code in (429, 500, 502, 503, 504)
-                if temporary and attempt < 3:
-                    last = f"HTTP {e.code}"
-                    self.wait(3 * (attempt + 1))
-                    continue
-                hint = T(f"err.eleven_{e.code}") if e.code in (401, 402, 404) else ""
-                # wrong key, no credits, unknown voice …: the other sections would fail the same way
-                raise (NarrationError if temporary else FatalNarrationError)(
-                    T("err.eleven_http", code=e.code, hint=hint, detail=detail))
-            except urllib.error.URLError as e:
-                last = str(e.reason)
-                self.wait(3 * (attempt + 1))
-        raise NarrationError(T("err.eleven_unreachable", detail=last))
+        # quote: a voice ID is one path segment – "/" or "?" in it must not change the address
+        out_path.write_bytes(self._call(f"{self.API}/text-to-speech/{urllib.parse.quote(voice, safe='')}"
+                                        "?output_format=mp3_44100_128", body))
+
+
+class AzureEngine(OnlineEngine):
+    """The official access to the Microsoft voices."""
+    key = "azure"
+    label = "Microsoft Azure"
+
+    @property
+    def _host(self) -> str:
+        region = re.sub(r"\s", "", self.settings.azure_region).lower()       # "West Europe" → westeurope
+        if not re.fullmatch(r"[a-z0-9]+", region):       # part of the address the key is sent to
+            raise NarrationError(T("err.api_region"))
+        return f"https://{region}.tts.speech.microsoft.com/cognitiveservices"
+
+    def _auth(self):
+        return {"Ocp-Apim-Subscription-Key": self.api_key}
+
+    def check(self):
+        super().check()
+        _ = self._host
+
+    @staticmethod
+    def _grouped(raw: list) -> list:
+        return [[v["ShortName"], _edge_label(v), lang, ""] for lang, vs in _group_edge(raw).items() for v in vs]
+
+    def _preset(self, lang):
+        return [v for v in self._grouped(EDGE_FALLBACK) if v[2] == lang]
+
+    def _load(self):
+        return self._grouped(json.loads(self._call(f"{self._host}/voices/list", attempts=1, timeout=30)))
+
+    def default_voice(self, lang):
+        ids = [v for v, _ in self.voices(lang)]
+        return EDGE_DEFAULT[lang] if EDGE_DEFAULT.get(lang) in ids else super().default_voice(lang)
+
+    def synth(self, text, voice, lang, out_path):
+        from xml.sax.saxutils import escape, quoteattr
+        text = escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", text))        # not allowed in XML
+        if self.settings.rate:
+            text = f"<prosody rate='{int(self.settings.rate):+d}%'>{text}</prosody>"
+        ssml = (f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{EDGE_LOCALES[lang][0]}'>"
+                f"<voice name={quoteattr(voice)}>{text}</voice></speak>")
+        out_path.write_bytes(self._call(f"{self._host}/v1", ssml.encode("utf-8"), {
+            "Content-Type": "application/ssml+xml", "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3"}))
+
+
+# Google's studio voices; the same names exist in Google Cloud (Chirp 3 HD) and Gemini, for every language
+GOOGLE_VOICES = [("Charon", "m"), ("Kore", "f")] + [(n, "m") for n in (
+    "Achird", "Algenib", "Algieba", "Alnilam", "Enceladus", "Fenrir", "Iapetus", "Orus", "Puck", "Rasalgethi",
+    "Sadachbia", "Sadaltager", "Schedar", "Umbriel", "Zubenelgenubi")] + [(n, "f") for n in (
+    "Achernar", "Aoede", "Autonoe", "Callirrhoe", "Despina", "Erinome", "Gacrux", "Laomedeia", "Leda",
+    "Pulcherrima", "Sulafat", "Vindemiatrix", "Zephyr")]
+
+
+class GoogleEngine(OnlineEngine):
+    key = "google"
+    label = "Google Cloud"
+    concurrency = 4
+    API = "https://texttospeech.googleapis.com/v1"
+    LOCALES = {"de": "de-DE", "en": "en-US", "fr": "fr-FR", "es": "es-ES", "it": "it-IT", "pt": "pt-BR",
+               "nl": "nl-NL", "pl": "pl-PL", "ru": "ru-RU", "tr": "tr-TR", "zh": "cmn-CN", "ja": "ja-JP",
+               "ko": "ko-KR", "ar": "ar-XA"}
+    KINDS = ("Chirp3-HD", "Studio", "Neural2", "Wavenet", "Standard")       # best first
+
+    def _auth(self):
+        return {"X-Goog-Api-Key": self.api_key}
+
+    def _preset(self, lang):
+        loc = self.LOCALES[lang]
+        return [(f"{loc}-Chirp3-HD-{n}", f"Chirp3-HD-{n}", loc, g) for n, g in GOOGLE_VOICES]
+
+    def _load(self):
+        out = []
+        for v in json.loads(self._call(f"{self.API}/voices", attempts=1, timeout=30))["voices"]:
+            m = re.fullmatch(r"([a-z]{2,3}-[A-Z]{2})-(.+)", v["name"])
+            kind = next((i for i, k in enumerate(self.KINDS) if m and m[2].startswith(k)), None)
+            if kind is None:        # voices that need another request format
+                continue
+            loc = m[1].replace("cmn-", "zh-")
+            gender = {"MALE": "m", "FEMALE": "f"}.get(v.get("ssmlGender"), "")
+            out.append((kind, m[1] != self.LOCALES.get(loc[:2]), [v["name"], m[2], loc, gender]))
+        return [v for _, _, v in sorted(out, key=lambda x: x[:2])]
+
+    def synth(self, text, voice, lang, out_path):
+        import base64
+        body = {"input": {"text": text}, "voice": {"languageCode": "-".join(voice.split("-")[:2]), "name": voice},
+                "audioConfig": {"audioEncoding": "MP3"}}
+        if self.settings.rate:
+            body["audioConfig"]["speakingRate"] = round(1 + self.settings.rate / 100, 2)
+        out_path.write_bytes(base64.b64decode(json.loads(self._call(f"{self.API}/text:synthesize", body))["audioContent"]))
+
+
+class GeminiEngine(OnlineEngine):
+    key = "gemini"
+    label = "Google Gemini"
+    ext = ".wav"
+    API = "https://generativelanguage.googleapis.com/v1beta"
+    MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+
+    def _auth(self):
+        return {"x-goog-api-key": self.api_key}
+
+    def _preset(self, lang):
+        return [(n, n, "", g) for n, g in GOOGLE_VOICES]
+
+    def _load(self):
+        out, token = [list(v) for v in self._preset("")], ""
+        known = {v[0].lower() for v in out}
+        while True:
+            q = urllib.parse.urlencode({"page_size": 1000, **({"page_token": token} if token else {})})
+            data = json.loads(self._call(f"{self.API}/voices?{q}", attempts=1, timeout=30))
+            for v in data.get("voices", []):
+                name = v.get("display_name") or v["id"]
+                if v["id"].lower() not in known and name.lower() not in known:
+                    known.add(v["id"].lower())
+                    own = v["id"].startswith("voice_")       # made by the user: offered for every language
+                    out.append([v["id"], name, "" if own else (v.get("language_code") or "").replace("cmn-", "zh-"),
+                                {"male": "m", "female": "f"}.get(v.get("gender"), "")])
+            token = data.get("next_page_token")
+            if not token:
+                return out
+
+    def synth(self, text, voice, lang, out_path):
+        import base64
+        answer = json.loads(self._call(f"{self.API}/interactions", {
+            "model": self.settings.gemini_model,
+            "input": [{"type": "user_input", "content": [{"type": "text", "text": _no_tags(text)}]}],
+            "response_format": {"type": "audio"},
+            "generation_config": {"speech_config": [{"voice": voice}]}}))
+        audio = [c["data"] for step in answer.get("steps", []) for c in step.get("content") or [] if c.get("data")]
+        if not audio:
+            raise NarrationError(T("err.api_unreachable", name=self.label, detail=T("err.api_empty")))
+        if not self.settings.rate:
+            out_path.write_bytes(base64.b64decode(audio[-1]))
+            return
+        raw = out_path.with_suffix(".raw.wav")       # Gemini has no speed setting
+        raw.write_bytes(base64.b64decode(audio[-1]))
+        run_ffmpeg(["-i", str(raw), "-af", f"atempo={1 + self.settings.rate / 100:.2f}", str(out_path)])
+        raw.unlink(missing_ok=True)
+
+
+class FishEngine(OnlineEngine):
+    key = "fish"
+    label = "Fish Audio"
+    concurrency = 3
+    API = "https://api.fish.audio"
+    MODELS = ["s3-pro", "s2.1-pro", "s3-pro-free", "s2.1-pro-free"]
+
+    def _auth(self):
+        return {"Authorization": f"Bearer {self.api_key}"}
+
+    def _preset(self, lang):
+        return [("bf322df2096a46f18c579d0baa36f41d", "Adrian", "", "m"),
+                ("933563129e564b19a115bedd57b7406a", "Sarah", "", "f")]
+
+    def _load(self):
+        out = []        # the user's own voices for every language, then the most popular ones per language
+        for lang in ("", *SPEECH_LANGS):
+            q = {"page_size": 50, **({"language": lang, "sort_by": "score"} if lang else {"self": "true"})}
+            data = json.loads(self._call(f"{self.API}/model?{urllib.parse.urlencode(q)}", attempts=2, timeout=30))
+            for v in data["items"]:
+                if v.get("type", "tts") == "tts" and v.get("state", "trained") == "trained":
+                    out.append([v["_id"], " ".join(str(v.get("title") or v["_id"]).split())[:60], lang, ""])
+        return out
+
+    def synth(self, text, voice, lang, out_path):
+        body = {"text": _no_tags(text), "reference_id": voice, "format": "mp3", "latency": "normal", "language": lang}
+        if self.settings.rate:
+            body["prosody"] = {"speed": round(1 + self.settings.rate / 100, 2)}
+        out_path.write_bytes(self._call(f"{self.API}/v1/tts", body, {"model": self.settings.fish_model}))
+
+
+ONLINE_FIELDS = [f for f in Settings.__dataclass_fields__ if f.split("_")[0] in ONLINE_KEYS]
 
 
 class TestEngine(Engine):
@@ -1751,9 +2172,9 @@ class TestEngine(Engine):
 
 ENGINES: dict[str, type[Engine]] = {
     "edge": EdgeEngine, "piper": PiperEngine, "kokoro": KokoroEngine, "elevenlabs": ElevenLabsEngine,
-    "test": TestEngine,
+    "azure": AzureEngine, "google": GoogleEngine, "gemini": GeminiEngine, "fish": FishEngine, "test": TestEngine,
 }
-GUI_ENGINES = ["edge", "piper", "kokoro", "elevenlabs"]
+GUI_ENGINES = ["edge", "piper", "kokoro", *ONLINE_KEYS]
 
 
 def make_engine(settings: Settings, key: str | None = None) -> Engine:
@@ -1772,25 +2193,26 @@ class Segment:
     display: str       # original text (for subtitles)
     spoken: str        # text that is spoken (after the pronunciation dictionary)
     lang: str
-    role: str          # narrator | dialog | special
+    role: str          # narrator | dialog | special | special3 …
     voice: str
     pause_after: int   # ms
 
 
 def prepare_segments(text: str, settings: Settings, engine: Engine,
-                     warnings: list | None = None) -> list[Segment]:
-    regions, warn = split_special(clean_document(text, settings.clean_markdown),
-                                  settings.special_start, settings.special_end)
-    if not settings.special_enabled:
-        if any(sp for sp, _, _ in regions) and warnings is not None:
-            warnings.append(T("warn.voice2_off"))
-        regions = [(False, t, inline) for _, t, inline in regions]
-    elif warnings is not None:
+                     warnings: list | None = None, infos: list | None = None) -> list[Segment]:
+    marks = settings.marked_voices()
+    regions, warn = split_special(clean_document(text, settings.clean_markdown), marks)
+    if warnings is not None:
         warnings.extend(warn)
-    # blocks with flags: (kind, text, special, belongs_to_previous_paragraph)
-    blocks: list[tuple[str, str, bool, bool]] = []
+    found = {role for role, _, _ in regions}
+    off = {m.role for m in marks if not m.enabled}
+    if infos is not None:
+        infos.extend(T("warn.voice2_off", n=m.n) for m in marks if m.role in off & found)
+    regions = [("" if role in off else role, t, inline) for role, t, inline in regions]
+    # blocks with flags: (kind, text, role of the marked voice or "", belongs_to_previous_paragraph)
+    blocks: list[tuple[str, str, str, bool]] = []
     for special, region, inline in regions:
-        rb = parse_blocks(region, settings.clean_markdown, whole_document=False)
+        rb = parse_blocks(region, settings.clean_markdown, whole_document=False, marked=bool(special))
         for i, (kind, body) in enumerate(rb):
             blocks.append((kind, body, special, inline and i == 0 and bool(blocks)))
     lex = Lexicon(settings.lexicon_path or default_lexicon_path())
@@ -1806,8 +2228,9 @@ def prepare_segments(text: str, settings: Settings, engine: Engine,
             return v
         if role == "dialog":
             return voice(lang, "narrator")
-        if role == "special":
-            return engine.other_voice(lang, voice(lang, "narrator"))
+        if role != "narrator":
+            before = [m.role for m in marks[:next(i for i, m in enumerate(marks) if m.role == role)]]
+            return engine.unused_voice(lang, [voice(lang, r) for r in ["narrator"] + before])
         return engine.default_voice(lang)
 
     for kind, body, special, joined in blocks:
@@ -1818,10 +2241,9 @@ def prepare_segments(text: str, settings: Settings, engine: Engine,
         if joined and segs:                      # switch in mid-paragraph: only a short pause
             segs[-1].pause_after = SPAN_GAP_MS
         lang = fixed or detect_language(body, dominant)
-        voices = {"narrator": voice(lang, "narrator"), "dialog": voice(lang, "dialog"),
-                  "special": voice(lang, "special")}
+        voices = {role: voice(lang, role) for role in ("narrator", "dialog", special) if role}
         if special:
-            parts = [("special", body)]
+            parts = [(special, body)]
         elif kind == "para" and voices["dialog"] != voices["narrator"]:
             parts = split_dialogue(body)
         else:
@@ -1872,7 +2294,7 @@ def synthesize_all(segs, engine, settings, work: Path, progress, cancel) -> list
             raise NarrationError(T("err.segment", n=i + 1, text=seg.display[:50], detail=e)) from e
         except Exception as e:
             raise NarrationError(T("err.segment", n=i + 1, text=seg.display[:50],
-                                   detail=f"{type(e).__name__}: {e}")) from e
+                                   detail=f"{type(e).__name__}: {e}"), short_cause(e)) from e
         part = store / f"{h}.{i}.part.wav"
         run_ffmpeg(["-i", str(raw), "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(part)])
         os.replace(part, target)
@@ -1881,6 +2303,7 @@ def synthesize_all(segs, engine, settings, work: Path, progress, cancel) -> list
 
     done = 0
     failed: list[int] = []
+    streak = 0                                   # failures in a row
     ex = cf.ThreadPoolExecutor(max_workers=max(1, engine.concurrency))
     try:
         index = {ex.submit(job, i): i for i in range(len(segs))}
@@ -1898,7 +2321,13 @@ def synthesize_all(segs, engine, settings, work: Path, progress, cancel) -> list
                     continue                     # not started after a permanent error elsewhere (raised above)
                 except NarrationError:
                     failed.append(index[f])      # try again later
+                    streak += 1
+                    if streak == 8:              # connection lost: pause now instead of trying hundreds of sections
+                        waiting = {g for g in pending if g.cancel()}
+                        pending -= waiting
+                        failed += [index[g] for g in waiting]
                     continue
+                streak = 0
                 results[i] = path
                 done += 1
                 progress(done, len(segs), T("prog.speaking", done=done, total=len(segs)))
@@ -1908,13 +2337,19 @@ def synthesize_all(segs, engine, settings, work: Path, progress, cancel) -> list
                 if cancel and cancel.is_set():
                     raise Cancelled()
                 time.sleep(0.5)
-            for i in sorted(failed):
+            pending = {ex.submit(job, i) for i in sorted(failed)}
+            while pending:
                 if cancel and cancel.is_set():
                     raise Cancelled()
-                i, path = job(i)                 # if it fails again, the error is reported
-                results[i] = path
-                done += 1
-                progress(done, len(segs), T("prog.speaking", done=done, total=len(segs)))
+                finished, pending = cf.wait(pending, timeout=0.3, return_when=cf.FIRST_COMPLETED)
+                for f in finished:
+                    try:
+                        i, path = f.result()     # if it fails again, the error is reported
+                    except Cancelled:
+                        continue                 # permanent error elsewhere (raised with that section)
+                    results[i] = path
+                    done += 1
+                    progress(done, len(segs), T("prog.speaking", done=done, total=len(segs)))
     except BaseException:
         stop.set()
         ex.shutdown(wait=False, cancel_futures=True)   # do not wait for running requests
@@ -1954,7 +2389,8 @@ def assemble(parts: list[tuple[Path, int]], out_wav: Path) -> list[tuple[float, 
     return timings
 
 
-def export_audio(src: Path, dst: Path, fmt: str, normalize: bool, title: str = "") -> None:
+def export_audio(src: Path, dst: Path, fmt: str, normalize: bool, title: str = "",
+                 cancel: threading.Event | None = None) -> None:
     args = ["-i", str(src)]
     if normalize:
         args += ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]
@@ -1966,12 +2402,15 @@ def export_audio(src: Path, dst: Path, fmt: str, normalize: bool, title: str = "
     if title:
         args += ["-metadata", f"title={title}"]
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
-    run_ffmpeg(args + [str(tmp)])
     try:
+        run_ffmpeg(args + [str(tmp)], cancel)
+        if cancel and cancel.is_set():
+            raise Cancelled()
         os.replace(tmp, dst)
     except PermissionError:
-        tmp.unlink(missing_ok=True)
         raise NarrationError(T("err.file_open", file=dst.name))
+    finally:
+        tmp.unlink(missing_ok=True)         # no unfinished file stays in the output folder
 
 
 def _srt_time(t: float) -> str:
@@ -2030,7 +2469,7 @@ def narrate(text: str, out_path: str | Path, settings: Settings, *, title: str =
     progress = progress or (lambda done, total, msg="": None)
     log = log or (lambda msg: None)
     out_path = Path(out_path)
-    fmt = "wav" if out_path.suffix.lower() == ".wav" else "mp3"
+    fmt = {".mp3": "mp3", ".wav": "wav"}.get(out_path.suffix.lower(), settings.fmt)
     # "Chapter 1.5" or "Kapitel 3. Teil" carry no file type: append it instead of cutting the name at the dot
     out_path = out_path.with_suffix("." + fmt) if out_path.suffix.lower() in (".mp3", ".wav") \
         else out_path.with_name(f"{out_path.name}.{fmt}")
@@ -2039,8 +2478,9 @@ def narrate(text: str, out_path: str | Path, settings: Settings, *, title: str =
     engine.check()
     ffmpeg_exe()
     warnings: list[str] = []
-    segs = prepare_segments(text, settings, engine, warnings)
-    for w in warnings:
+    infos: list[str] = []
+    segs = prepare_segments(text, settings, engine, warnings, infos)
+    for w in warnings + infos:
         log(T("log.note", text=w))
     if limit_chars:
         kept, n = [], 0
@@ -2058,8 +2498,9 @@ def narrate(text: str, out_path: str | Path, settings: Settings, *, title: str =
     log(T("log.summary", segments=len(segs), chars=fmt_int(chars), langs=", ".join(langs),
           engine=engine_label(engine.key)))
     used = []
+    names = {m.role: T("role.special", n=m.n) for m in settings.marked_voices()}
     for seg in segs:
-        tag = f"{seg.voice} ({T('role.' + seg.role)})"
+        tag = f"{seg.voice} ({names.get(seg.role) or T('role.' + seg.role)})"
         if tag not in used:
             used.append(tag)
     log(T("log.voices", voices=", ".join(used)))
@@ -2073,14 +2514,15 @@ def narrate(text: str, out_path: str | Path, settings: Settings, *, title: str =
         joined = work / "gesamt.wav"
         timings = assemble([(w, s.pause_after) for w, s in zip(wavs, segs)], joined)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        export_audio(joined, out_path, fmt, settings.normalize, title or out_path.stem)
+        export_audio(joined, out_path, fmt, settings.normalize, title or out_path.stem, cancel)
         srt_path = None
         if settings.srt and not limit_chars:
             srt_path = out_path.with_suffix(".srt")
             write_srt(segs, timings, srt_path)
         duration = timings[-1][1] + TAIL_MS / 1000
         log(T("log.saved", file=out_path, duration=fmt_duration(duration)) + (f" + {srt_path.name}" if srt_path else ""))
-        return {"audio": out_path, "srt": srt_path, "dauer": duration, "abschnitte": len(segs), "zeichen": chars}
+        return {"audio": out_path, "srt": srt_path, "dauer": duration, "abschnitte": len(segs), "zeichen": chars,
+                "warnings": warnings}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -2108,7 +2550,7 @@ def natural_key(p: str | Path):
     return [int(t) if t.isdecimal() else t.lower() for t in re.split(r"(\d+)", Path(p).name)]
 
 
-def open_path(p: str | Path) -> None:
+def open_path(p: str | Path) -> bool:
     p = str(p)
     try:
         if sys.platform.startswith("win"):
@@ -2117,8 +2559,67 @@ def open_path(p: str | Path) -> None:
             subprocess.Popen(["open", p])
         else:
             subprocess.Popen(["xdg-open", p])
+        return True
     except Exception:
-        pass
+        return False
+
+
+def keep_awake(on: bool) -> None:
+    """Windows does not go to sleep while the calling thread is working (the screen may still switch off)."""
+    if os.name == "nt":
+        import ctypes
+        # ES_CONTINUOUS | ES_SYSTEM_REQUIRED; ends by itself together with the thread
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+
+
+def fmt_left(seconds: float) -> str:
+    """Rough remaining time: whole minutes, so the display stays calm."""
+    if seconds < 60:
+        return T("prog.left_soon")
+    m = math.ceil(seconds / 60)
+    return T("prog.left", time=f"{m} min" if m < 60 else f"{m // 60}:{m % 60:02d} h")
+
+
+def github_url(title: str, text: str, details: str) -> str:
+    """Address of a filled-in GitHub post; the user checks and publishes it in the browser."""
+    fields = {"title": title, "body": f"{text}\n\n```\n{details}\n```" if details else text}
+    url = f"{REPORT_GITHUB}?" + urllib.parse.urlencode(fields, quote_via=urllib.parse.quote)
+    if len(url) > 7000:                                      # GitHub refuses longer addresses
+        fields["body"] = T("report.paste")                   # the whole report is in the clipboard
+        url = f"{REPORT_GITHUB}?" + urllib.parse.urlencode(fields, quote_via=urllib.parse.quote)
+    return url
+
+
+def send_report(title: str, text: str, details: str) -> bool:
+    """Send a report to the developer (report.php on the website passes it on as an e-mail)."""
+    if len(details) > 10000:                                 # keep the versions at the top and the error at the end
+        details = details[:1000] + "\n…\n" + details[-8900:]
+    body = json.dumps({"title": title[:120], "text": text, "details": details},
+                      ensure_ascii=False).encode("utf-8", "replace")
+    req = urllib.request.Request(REPORT_URL, data=body, headers={
+        "Content-Type": "application/json", "User-Agent": f"VOXA/{APP_VERSION}", "X-Voxa-Report": "1"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.loads(r.read()).get("ok") is True
+    except (OSError, ValueError, AttributeError, http.client.HTTPException) as e:
+        write_error_log(f"Report not sent: {e!r}")
+        return False
+
+
+def report_details(s: Settings, error: str = "") -> str:
+    """Technical details for a report, without keys and without the user's folder name."""
+    import platform
+    text = (f"{APP_NAME} {APP_VERSION} ({'installed' if FROZEN else 'source code'})\n{platform.platform()}, "
+            f"Python {platform.python_version()}\nEngine: {s.engine} {getattr(s, s.engine + '_model', '')}\n"
+            f"Language: {s.language}, interface: {_UI['lang']}\n\n{error}").strip()
+    folders = [(str(APP_DIR), "<VOXA>"), (s.output_dir, "<output>"), (s.last_dir, "<texts>"), (str(Path.home()), "~")]
+    for secret in [getattr(s, f"{k}_key") for k in ONLINE_KEYS]:
+        if secret:
+            text = text.replace(secret, "***")
+    for folder, short in folders:
+        for h in (folder.replace("\\", "\\\\"), folder, folder.replace("\\", "/")) if len(folder) > 3 else ():
+            text = re.sub(re.escape(h), lambda m: short, text, flags=re.I)
+    return text
 
 
 def write_error_log(text: str) -> None:
@@ -2176,14 +2677,14 @@ THEMES = {      # colours of sunjindou.de: violet black + gold (novel) + mint (i
                "field_fill": "#0B0A0F", "fg": "#F0EBE1", "ink2": "#CFC7BC", "muted": "#968FA6",
                "button": "#1A1725", "button_active": "#24212F", "border": "#27262E", "line": "#212026",
                "line2": "#323136", "accent": "#D8A34A", "gold": "#D8A34A", "gold_text": "#D8A34A",
-               "mint": "#5FE3C0", "select": "#513F29", "log": "#968FA6", "on_gold": "#160F04",
-               "acc_dis_fg": "#2E2414"},
+               "mint": "#5FE3C0", "select": "#513F29", "on_gold": "#160F04",
+               "acc_dis_fg": "#2E2414", "grad": ("#2F6BEB", "#8B5CF6")},
     "light": {"bg": "#F3EEE4", "bg2": "#FBF8F2", "bg3": "#ECE5D8", "field": "#FBF8F2",
              "field_fill": "#FEFEFD", "fg": "#1A1622", "ink2": "#3B3546", "muted": "#6F6880",
              "button": "#FBF8F2", "button_active": "#ECE5D8", "border": "#E2DFDA", "line": "#DDD9D0",
              "line2": "#CFCAC1", "accent": "#9A6B1E", "gold": "#D8A34A", "gold_text": "#9A6B1E",
-             "mint": "#1E9E80", "select": "#EFDAB7", "log": "#6F6880", "on_gold": "#160F04",
-             "acc_dis_fg": "#8A7350"},
+             "mint": "#1E9E80", "select": "#EFDAB7", "on_gold": "#160F04",
+             "acc_dis_fg": "#8A7350", "grad": ("#2F6BEB", "#8B5CF6")},
 }
 
 _FONTS_LOADED = False
@@ -2241,7 +2742,7 @@ class Tooltip:
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
         self.tip = tk.Toplevel(self.widget)
         self.tip.wm_overrideredirect(True)
-        self.tip.wm_geometry(f"+{max(0, x)}+{y}")
+        self.tip.wm_geometry(f"+{max(self.widget.winfo_vrootx(), x)}+{y}")
         try:
             from tkinter import font as tkfont
             fnt = tkfont.Font(root=self.widget, name="VoxaBody", exists=True)
@@ -2256,6 +2757,121 @@ class Tooltip:
         if self.tip:
             self.tip.destroy()
             self.tip = None
+
+
+def _mix(a: tuple, b: tuple, t: float) -> tuple:
+    return tuple(x + (y - x) * t for x, y in zip(a, b))
+
+
+def _rgb(hexcol: str) -> tuple:
+    return tuple(int(hexcol[i:i + 2], 16) for i in (1, 3, 5))
+
+
+class ProgressBar(tk.Canvas if tk else object):
+    """Rounded progress bar in the colours of the VOXA logo that glides to its new value.
+    Drawn pixel by pixel because Tk cannot draw smooth curves or gradients itself."""
+    GAP = 3             # space between outline and filling
+    STEPS = 320         # colour steps of the gradient
+
+    def __init__(self, parent):
+        from tkinter import font as tkfont
+        self.h = tkfont.nametofont("VoxaKicker", root=parent).metrics("linespace") + 8
+        super().__init__(parent, height=self.h, width=50, highlightthickness=0, borderwidth=0)
+        self.w, self.value, self.target, self.end = 0, 0.0, 0.0, 0
+        self.img = self.job = self.colors = None
+        self.columns: dict = {}
+        self.pic = self.create_image(0, 0, anchor="nw")
+        self.label = self.create_text(0, self.h / 2, font="VoxaKicker")
+        self.bind("<Configure>", self._resized)
+
+    def destroy(self):
+        if self.job:
+            self.after_cancel(self.job)
+        super().destroy()
+
+    def recolor(self, c: dict):
+        self.configure(background=c["bg"])
+        self.colors = {"bg": _rgb(c["bg"]), "track": _rgb(c["bg2"]), "muted": c["muted"],
+                       "grad": tuple(map(_rgb, c["grad"]))}
+        self._redraw()
+
+    def set(self, value: float):
+        """value: 0 … 1. Forwards it glides, backwards (new job) it jumps."""
+        self.target = max(0.0, min(1.0, value))
+        if self.target < self.value:
+            self.value = self.target
+            self._show()
+        elif self.target > self.value and not self.job:
+            self._glide()
+
+    def _glide(self):
+        rest = self.target - self.value
+        self.value = self.target if rest < 0.002 else self.value + max(0.002, rest * 0.15)
+        self._show()
+        self.job = self.after(16, self._glide) if self.value < self.target else None
+
+    def _resized(self, e):
+        if e.width != self.w:
+            self.w = e.width
+            self._redraw()
+
+    def _redraw(self):
+        self.columns.clear()
+        if self.colors and self.w > 4 * self.h:
+            self.img = tk.PhotoImage(master=self, width=self.w, height=self.h)
+            self.itemconfigure(self.pic, image=self.img)
+            self.end = self._end()
+            self._paint(0, self.w)
+            self._place_label()
+
+    def _end(self) -> int:
+        """Right edge of the filling in pixels (0 = empty)."""
+        full = self.w - 2 * self.GAP
+        return self.GAP + max(self.h - 2 * self.GAP, round(full * self.value)) if self.value > 0 else 0
+
+    def _show(self):
+        if self.img is None:
+            return
+        old, self.end = self.end, self._end()
+        if old != self.end:                 # only the part that changed
+            self._paint(max(0, min(old, self.end) - self.h), min(self.w, max(old, self.end) + 1))
+        self._place_label()
+
+    def _place_label(self):
+        text = f"{round(self.value * 100)} %" if self.value > 0 else ""
+        inside = self.end > 3 * self.h
+        self.itemconfigure(self.label, text=text, anchor="e" if inside else "w",
+                           fill="#FFFFFF" if inside else self.colors["muted"])
+        self.coords(self.label, self.end - 11 if inside else self.end + 8, self.h / 2)
+
+    def _column(self, step: int, out: float, fill: float | None) -> list[str]:
+        """Colours of one pixel column. out/fill: horizontal distance to the straight part of outline/filling."""
+        key = (step, out, fill)
+        if key not in self.columns:
+            c, mid, col = self.colors, self.h / 2, []
+            grad = _mix(*c["grad"], step / self.STEPS)
+            line = _mix(c["track"], grad, 0.7)
+
+            def cover(radius, dx, dy):
+                return max(0.0, min(1.0, radius - math.hypot(dx, dy) + 0.5))
+            for y in range(self.h):
+                dy = y + 0.5 - mid
+                px = _mix(c["bg"], line, cover(mid, out, dy))
+                px = _mix(px, c["track"], cover(mid - 1.2, out, dy))
+                if fill is not None:
+                    px = _mix(px, grad, cover(mid - self.GAP, fill, dy))
+                col.append("#%02x%02x%02x" % tuple(round(v) for v in px))
+            self.columns[key] = col
+        return self.columns[key]
+
+    def _paint(self, x0: int, x1: int):
+        mid, cols = self.h / 2, []
+        for x in range(x0, x1):
+            px = x + 0.5
+            fill = px - max(mid, min(px, self.end - mid + self.GAP)) if self.end and px < self.end + 1 else None
+            cols.append(self._column(x * self.STEPS // self.w, px - max(mid, min(px, self.w - mid)), fill))
+        if cols:
+            self.img.put(" ".join("{" + " ".join(row) + "}" for row in zip(*cols)), to=(x0, 0))
 
 
 class App:
@@ -2275,9 +2891,18 @@ class App:
         self.cancel = threading.Event()
         self.busy = False
         self.current_file: Path | None = None
+        self.file_heading = ""              # first heading of the opened file
+        self.worker: threading.Thread | None = None
+        self.err_win = None
+        self.batch_start = 0.0
         self.opt_win = None
         self.voice_widgets: dict[tuple[str, str], ttk.Combobox] = {}
         self.cur_engine = self.s.engine if self.s.engine in GUI_ENGINES else "edge"
+        if not _selftest:
+            try:
+                JOB_LOG.unlink(missing_ok=True)
+            except OSError:
+                pass
         self._build()
         self._apply_settings_to_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -2411,11 +3036,11 @@ class App:
         self.count_var = tk.StringVar(value="")
         ttk.Label(bar, textvariable=self.count_var, style="Mono.TLabel").pack(side="right")
 
-        # ── Bottom: progress + log (packed first so it always stays visible) ──
+        # ── Bottom: progress (packed first so it always stays visible) ──
         bottom = ttk.Frame(r, padding=(22, 2, 22, 16))
         bottom.pack(side="bottom", fill="x")
         act = ttk.Frame(bottom)
-        act.pack(fill="x", pady=(0, 10))
+        act.pack(fill="x")
         self.btn_go = ttk.Button(act, text=T("btn.generate"),
                                  style="Accent.TButton" if (sv or _voxa_design_ok()) else "Big.TButton",
                                  command=self.generate)
@@ -2427,24 +3052,42 @@ class App:
         stf = ttk.Frame(act)
         stf.pack(side="left", fill="x", expand=True, padx=(0, 24))
         self.status_var = tk.StringVar(value=T("status.ready"))
-        ttk.Label(stf, textvariable=self.status_var, style="Muted.TLabel").pack(anchor="w")
-        self.prog = ttk.Progressbar(stf, mode="determinate")
-        self.prog.pack(fill="x", pady=(4, 0))
-        lc = card(bottom, padding=(14, 8, 8, 8))
-        lc.pack(fill="x")
-        self.log_box = tk.Text(lc, height=3, font="VoxaMono", state="disabled", wrap="word",
-                               relief="flat", borderwidth=0, highlightthickness=0, padx=2, pady=2)
-        self.log_box.pack(fill="x")
+        ttk.Label(stf, textvariable=self.status_var, style="Muted.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        self.bar, self.bar_total = ProgressBar(stf), ProgressBar(stf)
+        self.bar.grid(row=1, column=1, sticky="ew")
+        self.bar_total.grid(row=2, column=1, sticky="ew", pady=(6, 0))
+        # labels and second bar are only visible while several chapters are narrated
+        self.batch_widgets = [ttk.Label(stf, text=T("prog.chapter"), style="Muted.TLabel"),
+                              ttk.Label(stf, text=T("prog.total"), style="Muted.TLabel"), self.bar_total]
+        # remaining time: fixed width, so the bars do not change their length
+        self.left_var = tk.StringVar()
+        self.batch_widgets.append(ttk.Label(
+            stf, textvariable=self.left_var, style="Muted.TLabel", anchor="e",
+            width=max(len(T("prog.left", time="88:88 h")), len(T("prog.left_soon"))) + 1))
+        self.batch_widgets[3].grid(row=2, column=2, sticky="e", pady=(6, 0))
+        self.batch_widgets[0].grid(row=1, column=0, sticky="w", padx=(0, 12))
+        self.batch_widgets[1].grid(row=2, column=0, sticky="w", padx=(0, 12), pady=(6, 0))
+        stf.columnconfigure(1, weight=1)
+        # always keep the height for both bars – the text box must not jump when the second one appears
+        stf.update_idletasks()
+        ttk.Frame(act, width=1, height=stf.winfo_reqheight()).pack(side="left")
+        for w in self.batch_widgets:
+            w.grid_remove()
 
         # ── Main area ──
-        body = ttk.Frame(r, padding=(22, 0, 22, 10))
-        body.pack(fill="both", expand=True)
+        body = ttk.Frame(r)
         wrap = self.side_wrap = ttk.Frame(body)
-        wrap.pack(side="right", fill="y", padx=(16, 0))
         cv = self.side_canvas = tk.Canvas(wrap, highlightthickness=0, borderwidth=0)
         ssb = ttk.Scrollbar(wrap, orient="vertical", command=cv.yview)
         cv.configure(yscrollcommand=ssb.set)
-        cv.pack(side="left", fill="y", expand=True)
+        # the scrollbar sits in the window margin: the sidebar keeps its width when it appears
+        wrap.columnconfigure(1, minsize=22)
+        wrap.rowconfigure(0, weight=1)
+        cv.grid(row=0, column=0, sticky="ns")
+        body.configure(padding=(22, 0, 0, 10))
+        body.pack(fill="both", expand=True)
+        wrap.pack(side="right", fill="y", padx=(16, 0))
         side = ttk.Frame(cv)
         cv.create_window(0, 0, window=side, anchor="nw")
 
@@ -2453,9 +3096,9 @@ class App:
             cv.configure(width=w, scrollregion=(0, 0, w, h))
             need = h > cv.winfo_height() + 2
             if need and not ssb.winfo_ismapped():
-                ssb.pack(side="right", fill="y", padx=(6, 0))
+                ssb.grid(row=0, column=1, sticky="ns")
             elif not need and ssb.winfo_ismapped():
-                ssb.pack_forget()
+                ssb.grid_remove()
                 cv.yview_moveto(0)
         side.bind("<Configure>", sync)
         cv.bind("<Configure>", sync)
@@ -2504,41 +3147,17 @@ class App:
             self.voice_widgets[role] = c
         c2.columnconfigure(1, weight=1)
 
-        # card 3: voice 2 with switch
-        c3 = card(side)
-        c3.grid(row=2, column=0, sticky="ew", pady=(8, 0))
-        top = ttk.Frame(c3)
-        top.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        self.sp_on_var = tk.BooleanVar(value=True)
-        self.sp_switch = ttk.Checkbutton(top, text=T("frm.voice2_on"), variable=self.sp_on_var,
-                                         style="Switch.TCheckbutton", command=self._special_toggled)
-        self.sp_switch.pack(side="left")
-        info = self.info_lbl = ttk.Label(top, text="ⓘ", style="Info.TLabel", cursor="hand2")
-        info.pack(side="right")
-        info.bind("<Enter>", lambda e: self._info_icon(True), add="+")
-        info.bind("<Leave>", lambda e: self._info_icon(False), add="+")
-        info.bind("<Button-1>", lambda e: messagebox.showinfo(T("info.title"), T("info.text"),
-                                                              parent=self.root))
-        Tooltip(info, T("info.tooltip"),
-                lambda: THEMES["dark" if self.dark_var.get() else "light"])
-        ttk.Label(c3, text=T("lbl.voice")).grid(row=1, column=0, sticky="w", pady=3)
-        c = ttk.Combobox(c3, width=30)
-        c.grid(row=1, column=1, sticky="ew", pady=3, padx=(10, 0))
-        self.voice_widgets["special"] = c
-        mk = ttk.Frame(c3)
-        mk.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        self.sp_start_var, self.sp_end_var = tk.StringVar(), tk.StringVar()
-        ttk.Label(mk, text=T("lbl.start")).pack(side="left")
-        self.sp_entries = [ttk.Entry(mk, textvariable=self.sp_start_var, width=12)]
-        self.sp_entries[0].pack(side="left", padx=(8, 16))
-        ttk.Label(mk, text=T("lbl.end")).pack(side="left")
-        self.sp_entries.append(ttk.Entry(mk, textvariable=self.sp_end_var, width=12))
-        self.sp_entries[1].pack(side="left", padx=(8, 0))
-        c3.columnconfigure(1, weight=1)
+        # voice 2 and the voices added by the user (one card each, see _voice_card)
+        self.voice_box = ttk.Frame(side)
+        self.voice_box.grid(row=2, column=0, sticky="ew")
+        self.voice_box.columnconfigure(0, weight=1)
+        self.marked: list[dict] = []
+        ttk.Button(side, text="+  " + T("btn.add_voice"), command=self._add_voice).grid(
+            row=3, column=0, sticky="ew", pady=(8, 0))
 
         # card 4: collapsible "More settings"
         c4 = card(side, padding=(14, 8, 14, 10))
-        c4.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        c4.grid(row=4, column=0, sticky="ew", pady=(8, 0))
         self.adv_head = ttk.Label(c4, style="Section.TLabel", cursor="hand2")
         self.adv_head.grid(row=0, column=0, sticky="ew")
         self.adv_head.bind("<Button-1>", lambda e: self._toggle_advanced())
@@ -2586,8 +3205,8 @@ class App:
         ttk.Button(f, text=T("btn.clear_cache"), command=self.clear_cache).pack(side="left", padx=6)
         adv.columnconfigure(0, weight=1)
 
-        # ElevenLabs settings are in the options window
-        self.key_var, self.model_var = tk.StringVar(), tk.StringVar()
+        # the settings of the online providers are in the options window
+        self.online_vars = {f: tk.StringVar() for f in ONLINE_FIELDS}
 
         side.columnconfigure(0, weight=1)
         self._cardify(r)
@@ -2598,10 +3217,9 @@ class App:
         self.engine_var.set(engine_label(self.cur_engine))
         self.cur_lang = s.language if s.language in GUI_LANGS else "de"
         self.lang_var.set(T(f"lang.{self.cur_lang}"))
-        self.sp_start_var.set(s.special_start)
-        self.sp_end_var.set(s.special_end)
-        self.sp_on_var.set(bool(s.special_enabled))
-        self._special_toggled(log=False)
+        for m in s.marked_voices():
+            self._voice_card(m)
+        self._cardify(self.voice_box)
         self._update_advanced()
         self.rate_scale.set(int(s.rate))
         self.rate_lbl.configure(text=f"{int(s.rate):+d} %")
@@ -2611,17 +3229,17 @@ class App:
         self.norm_var.set(s.normalize)
         self.md_var.set(s.clean_markdown)
         self.cache_var.set(s.use_cache)
-        self.key_var.set(s.elevenlabs_key)
-        self.model_var.set(s.elevenlabs_model)
+        for f, var in self.online_vars.items():
+            var.set(getattr(s, f))
         self._fill_voices(self.cur_engine)
         if first:
             self.text.insert("1.0", sample_text(_UI["lang"]))
             self.text.edit_modified(False)
             self._update_count()
-            self._log(T("log.welcome"))
         dark = self.s.dark_mode if self.s.dark_mode is not None else system_prefers_dark()
         self.dark_var.set(bool(dark))
         self._apply_theme(bool(dark))
+        self._fix_side_width()
         self.root.after(80, lambda: self._titlebar_dark(bool(dark)))
 
     # ── Light / dark ────────────────────────────────────────────────────────
@@ -2677,8 +3295,6 @@ class App:
             E(f"{el}scale.trough", "image", g["scale_trough"], border=(8, 0), padding=0, sticky="ew", width=24)
             E(f"{el}scale.slider", "image", g["slider_n"], ("pressed", g["slider_p"]), ("active", g["slider_h"]),
               sticky="")
-            E(f"{el}prog.trough", "image", g["prog_trough"], border=(3, 0), padding=0, sticky="ew", width=20)
-            E(f"{el}prog.pbar", "image", g["prog_bar"], border=(3, 0), padding=0, sticky="ew", width=20)
             E(f"{el}vsb.trough", "image", g["sb_trough"], border=(0, 6), padding=0, sticky="ns", height=24)
             E(f"{el}vsb.thumb", "image", g["sb_n"], ("pressed", g["sb_p"]), ("active", g["sb_h"]),
               border=(0, 6), sticky="nsew", height=30)
@@ -2707,8 +3323,6 @@ class App:
                     (f"{base}.label", {"side": "left", "expand": "1", "sticky": "nsew"})]})])
             L(pre + "Horizontal.TScale", [(f"{el}scale.trough", {"sticky": "ew", "children": [
                 (f"{el}scale.slider", {"side": "left", "sticky": ""})]})])
-            L(pre + "Horizontal.TProgressbar", [(f"{el}prog.trough", {"sticky": "ew", "children": [
-                (f"{el}prog.pbar", {"side": "left", "sticky": "ns"})]})])
             L(pre + "Vertical.TScrollbar", [(f"{el}vsb.trough", {"sticky": "ns", "children": [
                 (f"{el}vsb.thumb", {"expand": "1", "sticky": "nsew"})]})])
             L(pre + "Horizontal.TScrollbar", [(f"{el}hsb.trough", {"sticky": "ew", "children": [
@@ -2727,7 +3341,7 @@ class App:
                      troughcolor=bg, focuscolor=c["mint"], selectbackground=c["select"], selectforeground=ink,
                      insertcolor=ink, lightcolor=bg, darkcolor=bg, fieldbackground=c["field_fill"])
         for cls in ("TButton", "TCheckbutton", "TRadiobutton", "TCombobox", "TEntry", "TSpinbox", "TScale",
-                    "TScrollbar", "TProgressbar", "TLabel", "TFrame"):
+                    "TScrollbar", "TLabel", "TFrame"):
             st.map(cls, background=[], foreground=[], fieldbackground=[], bordercolor=[],
                    lightcolor=[], darkcolor=[])
         st.configure("TLabel", foreground=ink2)
@@ -2775,8 +3389,6 @@ class App:
         # texts
         self.text.configure(background=bg2, foreground=c["ink2"], insertbackground=c["gold"],
                             selectbackground=c["select"], selectforeground=ink, inactiveselectbackground=c["select"])
-        self.log_box.configure(background=bg2, foreground=c["log"], selectbackground=c["select"],
-                               selectforeground=ink, insertbackground=ink)
         self._info_icon(False)
         fnt = self._fonts.get("VoxaBody")
         for opt, val in (("*TCombobox*Listbox.background", c["bg3"]), ("*TCombobox*Listbox.foreground", ink),
@@ -2829,7 +3441,7 @@ class App:
                 base = style
                 if not base:
                     base = cls
-                    if cls in ("TScrollbar", "TScale", "TProgressbar"):
+                    if cls in ("TScrollbar", "TScale"):
                         base = ("Vertical." if str(ch.cget("orient")) == "vertical" else "Horizontal.") + cls
                 # inner frames must not inherit the card layout
                 new = ("Cardbg." if base.endswith("TFrame") else "Card.") + base
@@ -2841,6 +3453,8 @@ class App:
 
     def _apply_theme(self, dark: bool):
         self.side_canvas.configure(background=THEMES["dark" if dark else "light"]["bg"])
+        for bar in (self.bar, self.bar_total):
+            bar.recolor(THEMES["dark" if dark else "light"])
         if _voxa_design_ok():
             self._apply_theme_voxa(dark)
             return
@@ -2875,14 +3489,11 @@ class App:
         st.configure("SectionHover.TLabel", font="SunValleyBodyStrongFont", foreground=c["accent"])
         st.configure("Info.TLabel", foreground=c["accent"], font=("Segoe UI", 13))
         st.configure("Accent.TButton", font="SunValleyBodyStrongFont")
-        st.configure("Horizontal.TProgressbar", thickness=4)
         self.root.configure(background=bg)
         if getattr(self, "opt_win", None) is not None and self.opt_win.winfo_exists():
             self.opt_win.configure(background=bg)
-        for t in (self.text, self.log_box):
-            t.configure(background=c["field"], foreground=fg, insertbackground=fg,
-                        selectbackground=c["select"], selectforeground="#ffffff" if dark else fg)
-        self.log_box.configure(foreground=c["log"])
+        self.text.configure(background=c["field"], foreground=fg, insertbackground=fg,
+                            selectbackground=c["select"], selectforeground="#ffffff" if dark else fg)
         for opt, val in (("*TCombobox*Listbox.background", c["button"]), ("*TCombobox*Listbox.foreground", fg),
                          ("*TCombobox*Listbox.selectBackground", c["select"]),
                          ("*TCombobox*Listbox.selectForeground", "#ffffff" if dark else fg)):
@@ -2935,8 +3546,6 @@ class App:
                    background=[("active", c["button_active"]), ("pressed", c["button_active"])])
         st.configure("Horizontal.TScale", background=c["button"], troughcolor=field,
                      bordercolor=c["border"], lightcolor=c["button"], darkcolor=c["button"])
-        st.configure("Horizontal.TProgressbar", background=c["accent"], troughcolor=field,
-                     bordercolor=c["border"], lightcolor=c["accent"], darkcolor=c["accent"])
         st.configure("Vertical.TScrollbar", background=c["button"], troughcolor=bg,
                      bordercolor=bg, arrowcolor=fg, lightcolor=c["button"], darkcolor=c["button"])
         st.map("Vertical.TScrollbar", background=[("active", c["button_active"])])
@@ -2948,11 +3557,9 @@ class App:
         st.configure("Title.TLabel", background=bg, foreground=fg, font=("Segoe UI", 16, "bold"))
         # classic Tk widgets
         self.root.configure(background=bg)
-        for t in (self.text, self.log_box):
-            t.configure(background=field, foreground=fg, insertbackground=fg,
-                        selectbackground=c["select"], selectforeground=fg,
-                        highlightbackground=c["border"], highlightcolor=c["accent"])
-        self.log_box.configure(foreground=c["muted"] if dark else "#333333")
+        self.text.configure(background=field, foreground=fg, insertbackground=fg,
+                            selectbackground=c["select"], selectforeground=fg,
+                            highlightbackground=c["border"], highlightcolor=c["accent"])
         # drop-down lists of combo boxes (also those already created)
         for opt, val in (("*TCombobox*Listbox.background", field), ("*TCombobox*Listbox.foreground", fg),
                          ("*TCombobox*Listbox.selectBackground", c["select"]),
@@ -3018,15 +3625,14 @@ class App:
             self._log(T("hint.piper_none", lang=T(f"lang.{lang}")))
         if engine_key == "kokoro" and not opts_all and lang not in ("de", "en"):
             self._log(T("hint.kokoro_none", lang=T(f"lang.{lang}")))
-        narr_now = ""
-        for role in ("narrator", "dialog", "special"):
-            c = self.voice_widgets[role]
+        used: list[str] = []                     # narrator and marked voices so far
+        for role, c in self.voice_widgets.items():
             opts = ([T("same_as_narrator")] + opts_all) if role == "dialog" else list(opts_all)
             c["values"] = opts
             cur = self.s.voice_for(engine_key, lang, role)
             if cur and eng.available(cur) is False:
                 new = "" if role == "dialog" else (eng.default_voice(lang) if role == "narrator"
-                                                   else eng.other_voice(lang, narr_now))
+                                                   else eng.unused_voice(lang, used))
                 self._log(T("log.voice_replaced", old=cur, new=new or T("same_as_narrator")))
                 self.s.set_voice(engine_key, lang, role, new)
                 cur = new
@@ -3034,10 +3640,15 @@ class App:
                 c.set(T("same_as_narrator"))
                 continue
             if not cur:
-                cur = eng.default_voice(lang) if role == "narrator" else eng.other_voice(lang, narr_now)
-            if role == "narrator":
-                narr_now = cur
+                cur = eng.default_voice(lang) if role == "narrator" else eng.unused_voice(lang, used)
+            if role != "dialog":
+                used.append(cur)
             c.set(next((o for o in opts if voice_id_from_display(o) == cur), cur))
+
+    def _adv_summary(self, rate: int, subs: bool) -> str:
+        bits = [T("adv.tempo", rate=f"{rate:+d}"), (self.fmt_var.get() or "mp3").upper(),
+                T("adv.subs_on") if subs else T("adv.subs_off")]
+        return "▸  " + T("adv.title") + "   ·   " + " · ".join(bits)
 
     def _update_advanced(self):
         if self.s.panel_open:
@@ -3045,10 +3656,14 @@ class App:
             self.adv_head.configure(text="▾  " + T("adv.title"))
         else:
             self.adv_frame.grid_remove()
-            rate = round(float(self.rate_scale.get()))
-            bits = [T("adv.tempo", rate=f"{rate:+d}"), (self.fmt_var.get() or "mp3").upper(),
-                    T("adv.subs_on") if self.srt_var.get() else T("adv.subs_off")]
-            self.adv_head.configure(text="▸  " + T("adv.title") + "   ·   " + " · ".join(bits))
+            self.adv_head.configure(text=self._adv_summary(round(float(self.rate_scale.get())),
+                                                           bool(self.srt_var.get())))
+
+    def _fix_side_width(self):
+        """The sidebar is always as wide as its widest state, so opening "Further settings" does not move anything."""
+        self.root.update_idletasks()
+        closed = max(self._fonts["VoxaStrong"].measure(self._adv_summary(50, on)) for on in (True, False))
+        self.adv_head.master.columnconfigure(0, minsize=max(self.adv_frame.winfo_reqwidth(), closed + 4))
 
     def _toggle_advanced(self):
         self.s.panel_open = not self.s.panel_open
@@ -3096,18 +3711,38 @@ class App:
             row=2, column=0, columnspan=4, sticky="w", pady=(2, 0))
         lf.columnconfigure(1, weight=1)
 
-        ef = section("ElevenLabs")
-        ttk.Label(ef, text=T("lbl.api_key")).grid(row=0, column=0, sticky="w")
-        ttk.Entry(ef, textvariable=self.key_var, show="•", width=48).grid(row=0, column=1, sticky="ew", padx=10, pady=3)
-        ttk.Label(ef, text=T("lbl.model")).grid(row=1, column=0, sticky="w")
-        ttk.Combobox(ef, textvariable=self.model_var, values=ElevenLabsEngine.MODELS,
-                     width=30).grid(row=1, column=1, sticky="w", padx=10, pady=3)
-        ttk.Button(ef, text=T("btn.load_voices"), command=self.load_eleven_voices).grid(
-            row=1, column=2, sticky="e", pady=2)
-        ttk.Label(ef, style="Muted.TLabel", wraplength=560, justify="left",
-                  text=T("opt.eleven_help")).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ef = section(T("opt.online_section"))
+        names = {ENGINE_SHORT[k]: k for k in ONLINE_KEYS}
+        ttk.Label(ef, text=T("lbl.provider")).grid(row=0, column=0, sticky="w")
+        self.provider_var = tk.StringVar(
+            value=ENGINE_SHORT[self.cur_engine if self.cur_engine in ONLINE_KEYS else "elevenlabs"])
+        pc = ttk.Combobox(ef, textvariable=self.provider_var, state="readonly", width=30, values=list(names))
+        pc.grid(row=0, column=1, sticky="w", padx=10, pady=3)
+        ttk.Label(ef, text=T("lbl.api_key")).grid(row=1, column=0, sticky="w")
+        key_entry = ttk.Entry(ef, show="•", width=48)
+        key_entry.grid(row=1, column=1, sticky="ew", padx=10, pady=3)
+        ttk.Button(ef, text=T("btn.load_voices"), command=lambda: self.load_online_voices(
+            names[self.provider_var.get()])).grid(row=1, column=2, sticky="e", pady=2)
+        model_lbl, model_box = ttk.Label(ef, text=T("lbl.model")), ttk.Combobox(ef, width=30)
+        region_lbl = ttk.Label(ef, text=T("lbl.region"))
+        region_entry = ttk.Entry(ef, textvariable=self.online_vars["azure_region"], width=33)
+        help_lbl = ttk.Label(ef, style="Muted.TLabel", wraplength=560, justify="left")
+        help_lbl.grid(row=3, column=0, columnspan=3, sticky="nw", pady=(4, 0))
         ef.columnconfigure(1, weight=1)
+
+        def show_provider(_=None):
+            k = names[self.provider_var.get()]
+            key_entry.configure(textvariable=self.online_vars[f"{k}_key"])
+            for wdg in (model_lbl, model_box, region_lbl, region_entry):
+                wdg.grid_remove()
+            second = (region_lbl, region_entry) if k == "azure" else (model_lbl, model_box) if ENGINES[k].MODELS else ()
+            if ENGINES[k].MODELS:
+                model_box.configure(textvariable=self.online_vars[f"{k}_model"], values=ENGINES[k].MODELS)
+            for col, wdg in enumerate(second):
+                wdg.grid(row=2, column=col, sticky="w", padx=10 if col else 0, pady=3)
+            help_lbl.configure(text=T(f"opt.help_{k}") + "\n" + T("opt.key_note"))
+        pc.bind("<<ComboboxSelected>>", show_provider)
+        show_provider()
 
         pf = section("Piper (offline)")
         ttk.Button(pf, text=T("btn.piper_dl"), command=self.download_piper).pack(side="left")
@@ -3123,7 +3758,21 @@ class App:
         ttk.Label(btns, text=f"{APP_NAME} {APP_VERSION} · {APP_LICENSE}", style="Mono.TLabel").pack(side="left")
         ttk.Button(btns, text=T("btn.close"), command=self._close_options,
                    style="Accent.TButton" if _voxa_design_ok() else "TButton").pack(side="right")
+        ttk.Button(btns, text=T("btn.report_option"), command=self.open_report).pack(side="right", padx=(16, 8))
         self._cardify(w)
+        # reserve the space of the longest provider, so the window never changes its size
+        shown, heights = self.provider_var.get(), []
+        for name in names:
+            self.provider_var.set(name)
+            show_provider()
+            w.update_idletasks()
+            heights.append(help_lbl.winfo_reqheight())
+        self.provider_var.set(shown)
+        show_provider()
+        ef.columnconfigure(0, minsize=max(x.winfo_reqwidth() for x in ef.grid_slaves(column=0) + [model_lbl, region_lbl]
+                                          if x is not help_lbl))
+        ef.rowconfigure(2, minsize=max(model_box.winfo_reqheight(), region_entry.winfo_reqheight()) + 6)
+        ef.rowconfigure(3, minsize=max(heights) + 4)
         w.protocol("WM_DELETE_WINDOW", self._close_options)
         w.bind("<Escape>", lambda e: self._close_options())
         self.root.update_idletasks()
@@ -3164,8 +3813,7 @@ class App:
                                 parent=self.opt_win)
             return
         self.s.output_dir, self.s.direct_save = (str(Path(d)) if d else ""), direct
-        self.s.elevenlabs_key = self.key_var.get().strip()
-        self.s.elevenlabs_model = self.model_var.get().strip() or "eleven_multilingual_v2"
+        self._read_online(self.s)
         self.s.save()
         self.opt_win.destroy()
         self.opt_win = None
@@ -3180,19 +3828,84 @@ class App:
         return d
 
     def _suggest_name(self, text: str) -> str:
-        if self.current_file:
+        heading = self._heading(text)
+        # another heading than in the opened file: a new chapter was pasted over it
+        if self.current_file and heading in ("", self.file_heading):
             return self.current_file.stem
-        m = re.search(r"^[ \t]*#{1,6}[ \t]+(.+)$", text, re.M)
-        return (safe_filename(clean_inline(m.group(1))) if m else "") or T("file.default")
+        return heading or T("file.default")
 
-    def _special_toggled(self, log: bool = True):
-        on = bool(self.sp_on_var.get())
-        self.sp_switch.configure(text=T("frm.voice2_on") if on else T("frm.voice2_off"))
-        self.voice_widgets["special"].configure(state="normal" if on else "disabled")
-        for e in self.sp_entries:
-            e.configure(state="normal" if on else "disabled")
+    @staticmethod
+    def _heading(text: str) -> str:
+        m = re.search(r"^[ \t]*#{1,6}[ \t]+(.+)$", text, re.M)
+        return safe_filename(clean_inline(m.group(1))) if m else ""
+
+    # ── Marked voices (voice 2, 3 …) ────────────────────────────────────────
+    def _voice_card(self, m: MarkedVoice):
+        """Card of a voice that reads marked text: switch, voice, start and end marker."""
+        card = ttk.Frame(self.voice_box, style="Card.TFrame", padding=(16, 12, 16, 14))
+        card.grid(row=len(self.marked), column=0, sticky="ew", pady=(8, 0))
+        card.columnconfigure(1, weight=1)
+        top = ttk.Frame(card)
+        top.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        v = {"role": m.role, "card": card, "on": tk.BooleanVar(value=m.enabled),
+             "start": tk.StringVar(value=m.start), "end": tk.StringVar(value=m.end)}
+        v["switch"] = ttk.Checkbutton(top, variable=v["on"], style="Switch.TCheckbutton",
+                                      command=lambda: self._voice_toggled(v))
+        v["switch"].pack(side="left")
+        icon = ttk.Label(top, text="ⓘ" if m.role == "special" else "✕", style="Info.TLabel", cursor="hand2")
+        icon.pack(side="right")
+        if m.role == "special":
+            self.info_lbl = icon
+            icon.bind("<Enter>", lambda e: self._info_icon(True), add="+")
+            icon.bind("<Leave>", lambda e: self._info_icon(False), add="+")
+            icon.bind("<Button-1>", lambda e: messagebox.showinfo(T("info.title"), T("info.text"), parent=self.root))
+        else:
+            icon.bind("<ButtonRelease-1>", lambda e: self._remove_voice(v))
+        Tooltip(icon, T("info.tooltip") if m.role == "special" else T("tip.remove_voice"),
+                lambda: THEMES["dark" if self.dark_var.get() else "light"])
+        ttk.Label(card, text=T("lbl.voice")).grid(row=1, column=0, sticky="w", pady=3)
+        self.voice_widgets[m.role] = ttk.Combobox(card, width=30)
+        self.voice_widgets[m.role].grid(row=1, column=1, sticky="ew", pady=3, padx=(10, 0))
+        mk = ttk.Frame(card)
+        mk.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        v["entries"] = [ttk.Entry(mk, textvariable=v[k], width=12) for k in ("start", "end")]
+        for entry, label, gap in zip(v["entries"], ("lbl.start", "lbl.end"), (16, 0)):
+            ttk.Label(mk, text=T(label)).pack(side="left")
+            entry.pack(side="left", padx=(8, gap))
+        self.marked.append(v)
+        self._voice_toggled(v, log=False)
+
+    def _voice_toggled(self, v: dict, log: bool = True):
+        on, n = bool(v["on"].get()), self.marked.index(v) + 2
+        v["switch"].configure(text=T("frm.voice2_on" if on else "frm.voice2_off", n=n))
+        for w in [self.voice_widgets[v["role"]], *v["entries"]]:
+            w.configure(state="normal" if on else "disabled")
         if log:
-            self._log(T("log.voice2_on") if on else T("log.voice2_off"))
+            self._log(T("log.voice2_on" if on else "log.voice2_off", n=n))
+
+    def _add_voice(self):
+        n = len(self.marked) + 2
+        roles, starts = {v["role"] for v in self.marked}, {v["start"].get().strip().lower() for v in self.marked}
+        role = next(r for r in (f"special{i}" for i in itertools.count(3)) if r not in roles)
+        name = next(t for t in (T("role.special", n=i) for i in itertools.count(n)) if f"[{t}]".lower() not in starts)
+        self._store_voices(self.cur_engine)
+        self._voice_card(MarkedVoice(n, role, f"[{name}]", f"[/{name}]", True))
+        self._cardify(self.voice_box)
+        self._fill_voices(self.cur_engine)
+        self.root.update_idletasks()             # scroll the new card into view
+        height = max(1, self.voice_box.master.winfo_reqheight())
+        self.side_canvas.yview_moveto((self.voice_box.winfo_y() + self.marked[-1]["card"].winfo_y()) / height)
+
+    def _remove_voice(self, v: dict):
+        self.marked.remove(v)
+        del self.voice_widgets[v["role"]]
+        for langs in self.s.voices.values():
+            for roles in langs.values():
+                roles.pop(v["role"], None)
+        v["card"].destroy()
+        for row, other in enumerate(self.marked):     # the voices after it move up
+            other["card"].grid(row=row)
+            self._voice_toggled(other, log=False)
 
     def _lang_changed(self):
         new = next((k for k in GUI_LANGS if T(f"lang.{k}") == self.lang_var.get()), "de")
@@ -3207,14 +3920,19 @@ class App:
             self.text.edit_modified(False)
             self._update_count()
 
+    def _read_online(self, s: Settings):
+        for f, var in self.online_vars.items():
+            setattr(s, f, var.get().strip() or (getattr(Settings, f) if f.endswith("_model") else ""))
+
     def _collect(self) -> Settings:
         s = self.s
         self._store_voices(self.cur_engine)
         s.engine = self.cur_engine
         s.language = self.cur_lang
-        s.special_enabled = bool(self.sp_on_var.get())
-        s.special_start = self.sp_start_var.get().strip()
-        s.special_end = self.sp_end_var.get().strip()
+        first, *extra = [{"role": v["role"], "start": v["start"].get().strip(), "end": v["end"].get().strip(),
+                          "enabled": bool(v["on"].get())} for v in self.marked]
+        s.special_enabled, s.special_start, s.special_end = first["enabled"], first["start"], first["end"]
+        s.extra_voices = extra
         s.rate = int(round(float(self.rate_scale.get())))
         try:
             s.paragraph_pause = max(0, min(MAX_PAUSE_MS, int(float(self.pause_var.get()))))
@@ -3223,8 +3941,7 @@ class App:
         s.fmt = self.fmt_var.get() or "mp3"
         s.srt, s.normalize = bool(self.srt_var.get()), bool(self.norm_var.get())
         s.clean_markdown, s.use_cache = bool(self.md_var.get()), bool(self.cache_var.get())
-        s.elevenlabs_key = self.key_var.get().strip()
-        s.elevenlabs_model = self.model_var.get().strip() or "eleven_multilingual_v2"
+        self._read_online(s)
         return copy.deepcopy(s)
 
     def _edge_notice(self) -> bool:
@@ -3252,7 +3969,10 @@ class App:
         self._store_voices(self.cur_engine)
         self.cur_engine = new
         self._fill_voices(new)
-        self._log(T(f"hint.{new}"))
+        if new not in ONLINE_KEYS:
+            self._log(T(f"hint.{new}"))
+        elif not self.online_vars[f"{new}_key"].get().strip():
+            self._log(T("hint.online", name=ENGINE_SHORT[new]))
 
     # ── Text ────────────────────────────────────────────────────────────────
     def _on_modified(self, _=None):
@@ -3277,6 +3997,7 @@ class App:
         self.text.delete("1.0", "end")
         self.text.insert("1.0", read_text_file(p))
         self.current_file = Path(p)
+        self.file_heading = self._heading(self.text.get("1.0", "end-1c"))
         self.s.last_dir = str(Path(p).parent)
         self.root.title(f"{APP_NAME} – {Path(p).name}")
         self._log(T("log.opened", path=p))
@@ -3323,11 +4044,16 @@ class App:
         if not self._edge_check(s):
             return
         s.srt = False
-        out = Path(tempfile.gettempdir()) / f"voxa_preview_{int(time.time())}.mp3"
+        out = Path(tempfile.gettempdir()) / f"voxa_preview_{int(time.time())}_{os.getpid()}.mp3"
         self._log(T("log.preview"))
         self._start(lambda: narrate(text, out, s, limit_chars=400, progress=self._progress,
                                     log=self._log, cancel=self.cancel),
-                    on_done=lambda res: open_path(res["audio"]))
+                    on_done=self._preview_done)
+
+    def _preview_done(self, res):
+        if res["warnings"]:
+            self.status_var.set(T("log.note", text=res["warnings"][0]))
+        open_path(res["audio"])
 
     def generate(self):
         if self.busy:
@@ -3335,6 +4061,8 @@ class App:
         text = self.text.get("1.0", "end-1c")
         if not text.strip():
             return messagebox.showinfo(APP_NAME, T("msg.enter_text_or_open"))
+        if not self._apply_open_options():
+            return
         s = self._collect()
         if not self._edge_check(s):
             return
@@ -3358,8 +4086,15 @@ class App:
                                     log=self._log, cancel=self.cancel),
                     on_done=self._finished)
 
+    def _apply_open_options(self) -> bool:
+        """The output folder counts even if the options window is still open."""
+        if self.opt_win is not None and self.opt_win.winfo_exists():
+            self._close_options()
+            return self.opt_win is None         # still open: the folder is not valid yet
+        return True
+
     def batch(self):
-        if self.busy:
+        if self.busy or not self._apply_open_options():
             return
         files = filedialog.askopenfilenames(title=T("dlg.choose_chapters"), initialdir=self.s.last_dir or str(Path.home()),
                                             filetypes=[(T("ft.text_md"), "*.txt *.md *.markdown"), (T("ft.all"), "*.*")])
@@ -3377,33 +4112,61 @@ class App:
                 return
         files = sorted(files, key=natural_key)
 
-        def job():
-            results, failed = [], {}
+        stems = [Path(f).stem.lower() for f in files]
 
-            def one(n, f, total):
-                p = Path(f)
+        def finished(f):        # narrated already, and the text has not been changed since
+            stem = Path(f).stem.lower()
+            if stems.count(stem) > 1:           # 1.txt and 1.md: unclear which one the audio belongs to
+                return False
+            name = re.compile(re.escape(stem) + r"( \(\d+\))?")
+            return any(o.suffix.lower() == f".{s.fmt}" and name.fullmatch(o.stem.lower())
+                       and (o.stem.lower() == stem or o.stem.lower() not in stems) and o.stat().st_mtime >= Path(f).stat().st_mtime
+                       for o in Path(outdir).iterdir())
+        old, skipped = [f for f in files if finished(f)], 0
+        if old:
+            answer = messagebox.askyesnocancel(APP_NAME, T("msg.batch_existing", n=len(old), total=len(files)))
+            if answer is None:
+                return
+            if answer:
+                files, skipped = [f for f in files if f not in old], len(old)
+                if not files:
+                    return messagebox.showinfo(APP_NAME, T("msg.batch_skipped", n=skipped))
+        size = {f: max(1, Path(f).stat().st_size) for f in files}       # long chapters count more in the total bar
+
+        def job():
+            results, failed, short = [], {}, {}
+
+            def one(n, f, todo):
+                p, total = Path(f), len(todo)
+                before = 1 - sum(size[x] for x in todo[n - 1:]) / sum(size.values())
                 self._log(f"[{n}/{total}] {p.name}")
                 try:
                     # never overwrite: without the "save directly" tick nobody was asked about each file either
                     target = unique_path(Path(outdir) / f"{p.stem}.{s.fmt}")
                     results.append(narrate(read_text_file(p), target, s, title=p.stem,
-                                           progress=lambda d, t, m="": self._progress(d, t, f"[{n}/{total}] {m}"),
+                                           progress=lambda d, t, m="": self._progress(
+                                               d, t, f"[{n}/{total}] {p.stem} – {m}",
+                                               before + size[f] / sum(size.values()) * d / max(1, t)),
                                            log=self._log, cancel=self.cancel))
                     failed.pop(f, None)
                 except Cancelled:
                     raise
                 except Exception as e:
-                    failed[f] = f"{p.name}: {e}"
+                    if not isinstance(e, NarrationError):
+                        write_error_log(traceback.format_exc())
+                    failed[f], short[f] = f"{p.name}: {type(e).__name__}: {e}", f"{p.name}: {short_cause(e)}"
                     self._log("   " + T("log.error", error=e))
 
             for n, f in enumerate(files, 1):
                 if self.cancel.is_set():
                     raise Cancelled()
-                one(n, f, len(files))
+                one(n, f, files)
             # long batches: Microsoft sometimes throttles towards the end – retry failed chapters after a pause
             retry = [f for f in files if f in failed]
             if retry and len(retry) < len(files) and s.engine == "edge":
-                self._log(T("log.batch_retry", n=len(retry), s=BATCH_RETRY_WAIT))
+                wait = T("log.batch_retry", n=len(retry), s=BATCH_RETRY_WAIT)
+                self._log(wait)
+                self._progress(0, 1, wait, 1 - sum(size[f] for f in retry) / sum(size.values()))
                 for _ in range(BATCH_RETRY_WAIT * 2):
                     if self.cancel.is_set():
                         raise Cancelled()
@@ -3411,23 +4174,26 @@ class App:
                 for n, f in enumerate(retry, 1):
                     if self.cancel.is_set():
                         raise Cancelled()
-                    one(n, f, len(retry))
-            return {"batch": results, "errors": [failed[f] for f in files if f in failed], "ordner": outdir}
+                    one(n, f, retry)
+            return {"batch": results, "errors": [short[f] for f in files if f in failed],
+                    "details": "\n".join(failed.values()), "skipped": skipped, "ordner": outdir}
 
-        self._start(job, on_done=self._finished)
+        self._start(job, on_done=self._finished, batch=True)
 
-    def load_eleven_voices(self):
+    def load_online_voices(self, key: str):
         if self.busy:
             return
         s = self._collect()
 
         def done(voices):
-            if self.cur_engine == "elevenlabs":
-                self._fill_voices("elevenlabs")
-                self._log(T("log.eleven_loaded", n=len(voices)))
-            else:
-                self._log(T("log.eleven_loaded_hidden", n=len(voices)))
-        self._start(lambda: ElevenLabsEngine(s).fetch_voices(), on_done=done)
+            if self.cur_engine == key:
+                self._store_voices(key)
+                self._fill_voices(key)
+            self._log(T("log.voices_loaded" if self.cur_engine == key else "log.voices_loaded_hidden",
+                        n=len({v[0] for v in voices}), name=ENGINE_SHORT[key]))
+        eng = make_engine(s, key)
+        eng.stop = self.cancel
+        self._start(eng.fetch_voices, on_done=done)
 
     def download_piper(self):
         if self.busy:
@@ -3444,7 +4210,7 @@ class App:
             if importlib.util.find_spec("piper") is None:
                 raise NarrationError(T("err.piper_missing"))
             self._log(T("log.piper_loading", name=name))
-            download_piper_voice(name)
+            download_piper_voice(name, cancel=self.cancel)
             return name
 
         def done(n):
@@ -3457,38 +4223,54 @@ class App:
             ok, errs = res["batch"], res["errors"]
             total = sum(r["dauer"] for r in ok)
             msg = T("msg.batch_done", n=len(ok), duration=fmt_duration(total))
+            if res["skipped"]:
+                msg += "\n" + T("msg.batch_skipped", n=res["skipped"])
             if errs:
-                msg += "\n\n" + T("msg.batch_errors", n=len(errs)) + "\n" + "\n".join(errs[:8])
+                msg += "\n\n" + "\n".join(errs[:5]) + ("\n…" if len(errs) > 5 else "")
+            notes = [f"{Path(r['audio']).stem}: {w}" for r in ok for w in r["warnings"]]
             folder = res["ordner"]
         else:
             msg = T("msg.saved", file=Path(res['audio']).name, duration=fmt_duration(res['dauer']))
             if res.get("srt"):
                 msg += "\n" + T("msg.subtitles", file=Path(res['srt']).name)
+            notes = res["warnings"]
             folder = Path(res["audio"]).parent
+        if notes and not res.get("errors"):     # the error window stays small; the notes are in voxa.log
+            msg += "\n\n" + "\n".join(T("log.note", text=w) for w in notes[:8])
         self.status_var.set(msg.split("\n")[0])
+        if res.get("errors"):
+            return self._show_error(msg, res["details"], T("msg.batch_errors", n=len(res["errors"])).rstrip(" :："), folder)
         if messagebox.askyesno(APP_NAME, msg + "\n\n" + T("msg.open_folder")):
             open_path(folder)
 
     # ── Background work ─────────────────────────────────────────────────────
-    def _start(self, func, on_done=None):
+    def _start(self, func, on_done=None, batch: bool = False):
         self.cancel.clear()
         self._set_busy(True)
+        self.batch_start = time.monotonic()
+        self.left_var.set("")
+        for w in self.batch_widgets:
+            w.grid() if batch else w.grid_remove()
 
         def run():
+            keep_awake(True)
             try:
                 res = func()
                 self.q.put(("done", res, on_done))
             except Cancelled:
                 self.q.put(("cancelled", None, None))
             except NarrationError as e:
-                self.q.put(("error", str(e), None))
+                self.q.put(("error", (short_cause(e), str(e)), None))
             except Exception as e:
                 write_error_log(traceback.format_exc())
-                self.q.put(("error", T("err.details", error=f"{type(e).__name__}: {e}"), None))
-        threading.Thread(target=run, daemon=True).start()
+                self.q.put(("error", (short_cause(e), traceback.format_exc()), None))
+            finally:
+                keep_awake(False)
+        self.worker = threading.Thread(target=run, daemon=True)
+        self.worker.start()
 
-    def _progress(self, done, total, msg=""):
-        self.q.put(("progress", (done, total, msg), None))
+    def _progress(self, done, total, msg="", overall=0.0):
+        self.q.put(("progress", (done / max(1, total), msg, overall), None))
 
     def _log(self, msg):
         self.q.put(("log", msg, None))
@@ -3499,12 +4281,18 @@ class App:
                 kind, data, cb = self.q.get_nowait()
                 try:
                     if kind == "progress":
-                        done, total, msg = data
-                        self.prog.configure(maximum=max(1, total), value=done)
+                        value, msg, overall = data
+                        self.bar.set(value)
+                        self.bar_total.set(overall)
+                        spent = time.monotonic() - self.batch_start
+                        if overall > 0 and spent > 20:           # earlier the estimate is worthless
+                            self.left_var.set(fmt_left(spent * (1 - overall) / overall))
                         if msg:
                             self.status_var.set(msg)
                     elif kind == "log":
                         self._append_log(data)
+                    elif kind == "call":
+                        cb(data)
                     elif kind == "edge_voices":
                         if self.cur_engine == "edge":
                             self._store_voices("edge")
@@ -3513,18 +4301,19 @@ class App:
                             self._append_log(T("log.edge_offline"))
                     elif kind == "done":
                         self._set_busy(False)
-                        self.prog.configure(value=self.prog["maximum"])
+                        self.bar.set(1)
+                        self.bar_total.set(1)
+                        self.status_var.set(T("status.ready"))
                         if cb:
                             cb(data)
                     elif kind == "cancelled":
                         self._set_busy(False)
-                        self.status_var.set(T("status.cancelled"))
                         self._append_log(T("status.cancelled"))
                     elif kind == "error":
                         self._set_busy(False)
+                        self._append_log(T("log.error", error=data[1]))
                         self.status_var.set(T("status.error"))
-                        self._append_log(T("log.error", error=data))
-                        messagebox.showerror(APP_NAME, data)
+                        self._show_error(*data)
                 except Exception:       # an error in one message must not stop the display for good
                     write_error_log(traceback.format_exc())
         except queue.Empty:
@@ -3532,10 +4321,15 @@ class App:
         self.root.after(100, self._poll)
 
     def _append_log(self, msg):
-        self.log_box.configure(state="normal")
-        self.log_box.insert("end", msg + "\n")
-        self.log_box.see("end")
-        self.log_box.configure(state="disabled")
+        """The log runs in the background (voxa.log); between jobs the message is also shown in the status line."""
+        try:
+            ensure_data_dir()
+            with open(JOB_LOG, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')}  {msg}\n")
+        except (OSError, SystemExit):
+            pass
+        if not self.busy:
+            self.status_var.set(msg.split("\n")[0])
 
     def _set_busy(self, busy: bool):
         self.busy = busy
@@ -3543,12 +4337,138 @@ class App:
         self.btn_preview.configure(state="disabled" if busy else "normal")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         if busy:
-            self.prog.configure(value=0)
+            self.bar.set(0)
+            self.bar_total.set(0)
             self.status_var.set(T("status.working"))
 
     def _tk_error(self, exc, val, tb):
         write_error_log("".join(traceback.format_exception(exc, val, tb)))
-        messagebox.showerror(APP_NAME, T("err.unexpected", error=val))
+        self._show_error(short_cause(val), "".join(traceback.format_exception(exc, val, tb)))
+
+    # ── Error window and reports ────────────────────────────────────────────
+    def _window(self, title: str) -> tuple:
+        """Empty window in the VOXA design that has to be closed first; self._place() shows it."""
+        parent = self.opt_win if self.opt_win is not None and self.opt_win.winfo_exists() else self.root
+        w = tk.Toplevel(parent, background=THEMES["dark" if self.dark_var.get() else "light"]["bg"])
+        w.withdraw()
+        w.title(title)
+        w.transient(parent)
+        w.resizable(False, False)
+        w.bind("<Escape>", lambda e: w.destroy())
+        body = ttk.Frame(w, padding=(22, 18, 22, 18))
+        body.pack(fill="both", expand=True)
+        return w, body
+
+    def _place(self, w):
+        self._cardify(w)
+        if self.root.state() == "iconic":       # minimised windows are far outside the screen
+            self.root.deiconify()
+        self.root.update_idletasks()
+        w.update_idletasks()
+        p, before = w.master, w.grab_current()
+        w.geometry(f"+{p.winfo_rootx() + (p.winfo_width() - w.winfo_reqwidth()) // 2}"
+                   f"+{max(p.winfo_rooty(), p.winfo_rooty() + (p.winfo_height() - w.winfo_reqheight()) // 3)}")
+        w.deiconify()
+        self._titlebar_dark(bool(self.dark_var.get()), w)
+        w.grab_set()
+        w.focus_set()
+        if before is not None:                  # e.g. the report window below an error window
+            w.bind("<Destroy>", lambda e: before.grab_set() if e.widget is w and before.winfo_exists() else None)
+
+    def _show_error(self, cause: str, details: str, title: str = "", folder=None):
+        """Short cause with the choice to send a report. The details are only in the log and the report."""
+        if self.err_win is not None and self.err_win.winfo_exists():
+            return                              # one window is enough; the log has every error
+        w, body = self._window(APP_NAME)
+        self.err_win = w
+        ttk.Label(body, text=(title or T("err.title")).upper(), style="Kicker.TLabel").pack(anchor="w")
+        ttk.Label(body, text=cause, wraplength=440, justify="left").pack(anchor="w", pady=(8, 18))
+        row = ttk.Frame(body)
+        row.pack(fill="x")
+        ok = ttk.Button(row, text=T("btn.ok"), command=w.destroy,
+                        style="Accent.TButton" if _voxa_design_ok() else "TButton")
+        ok.pack(side="right")
+        ttk.Button(row, text=T("btn.report"), command=lambda: (w.destroy(), self.open_report(details))).pack(
+            side="right", padx=(24, 8))
+        if folder:
+            ttk.Button(row, text=T("btn.open_folder"), command=lambda: open_path(folder)).pack(side="left")
+        w.bind("<Return>", lambda e: w.destroy())
+        self._place(w)
+
+    def open_report(self, details: str = ""):
+        w, body = self._window(T("report.title"))
+        c = THEMES["dark" if self.dark_var.get() else "light"]
+
+        def box(label, height, content=""):
+            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
+            f = ttk.Frame(body)
+            f.pack(fill="x", pady=(0, 12))
+            t = tk.Text(f, height=height, width=72, wrap="word", undo=True, font="VoxaBody", padx=10, pady=8,
+                        relief="flat", borderwidth=0, background=c["field"], foreground=c["fg"],
+                        insertbackground=c["fg"], highlightthickness=1, highlightbackground=c["border"],
+                        highlightcolor=c["border"])
+            sb = ttk.Scrollbar(f, command=t.yview)
+            t.configure(yscrollcommand=sb.set)
+            sb.pack(side="right", fill="y")
+            t.pack(side="left", fill="both", expand=True)
+            t.insert("1.0", content)
+            t.bind("<Tab>", lambda e: (t.tk_focusNext().focus_set(), "break")[1])     # keyboard: on to the buttons
+            return t
+        text = box(T("report.describe"), 7)
+
+        def limit(_e):                          # the website accepts 5000 characters
+            if len(text.get("1.0", "end-1c")) > 5000:
+                text.delete("1.0+5000c", "end")
+                self.root.bell()
+        text.bind("<KeyRelease>", limit)
+        text.bind("<<Paste>>", lambda e: self.root.after_idle(limit, e), add="+")
+        info = box(T("report.details"), 7, report_details(self._collect(), details))
+        ttk.Label(body, text=T("report.note"), style="Muted.TLabel", wraplength=540, justify="left").pack(anchor="w")
+
+        def report():
+            said, tech = text.get("1.0", "end").strip(), info.get("1.0", "end").strip()
+            if not said and not (details and tech):
+                messagebox.showinfo(T("report.title"), T("report.empty"), parent=w)
+                return None
+            return f"{APP_NAME} {APP_VERSION}: {(said or T('err.title')).splitlines()[0][:80]}", said, tech
+
+        def send():
+            r = report()
+            if r is None:
+                return
+            b_send.configure(state="disabled")
+
+            def done(ok):
+                if not w.winfo_exists():        # closed while sending: only a failure is worth a message
+                    if not ok:
+                        messagebox.showinfo(T("report.title"), T("report.send_failed"), parent=self.root)
+                    return
+                b_send.configure(state="normal")
+                messagebox.showinfo(T("report.title"), T("report.sent" if ok else "report.send_failed"), parent=w)
+                if ok:
+                    w.destroy()
+            # own thread: a report can also be sent while VOXA is narrating
+            threading.Thread(target=lambda: self.q.put(("call", send_report(*r), done)), daemon=True).start()
+
+        def github():
+            r = report()
+            if r is None:
+                return
+            self.root.clipboard_clear()
+            self.root.clipboard_append("\n\n".join(r))
+            if open_path(github_url(*r)):
+                w.destroy()
+            else:
+                messagebox.showinfo(T("report.title"), T("report.open_failed", email=REPORT_EMAIL), parent=w)
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(16, 0))
+        b_send = ttk.Button(row, text=T("btn.report_send"), command=send,
+                            style="Accent.TButton" if _voxa_design_ok() else "TButton")
+        b_send.pack(side="right")
+        ttk.Button(row, text=T("btn.report_github"), command=github).pack(side="right", padx=8)
+        ttk.Button(row, text=T("btn.cancel"), command=w.destroy).pack(side="left")
+        self._place(w)
+        text.focus_set()
 
     # ── UI language ─────────────────────────────────────────────────────────
     def _ui_lang_changed(self):
@@ -3563,8 +4483,7 @@ class App:
         d = self.outdir_var.get().strip()
         self.s.output_dir = str(Path(d)) if d else ""
         self.s.direct_save = bool(self.direct_var.get()) and bool(d)
-        self.s.elevenlabs_key = self.key_var.get().strip()
-        self.s.elevenlabs_model = self.model_var.get().strip() or "eleven_multilingual_v2"
+        self._read_online(self.s)
         self._collect()                       # read the selection while the old language is still active
         self.s.ui_lang = set_ui_lang(code)
         self.s.save()
@@ -3573,9 +4492,8 @@ class App:
         self.open_options()
 
     def _rebuild_ui(self, collect: bool = True):
-        """Rebuild the UI in the new language – text, log and settings are kept."""
+        """Rebuild the UI in the new language – text and settings are kept."""
         text = self.text.get("1.0", "end-1c")
-        log = self.log_box.get("1.0", "end-1c")
         if collect:
             self._collect()
         for child in list(self.root.winfo_children()):
@@ -3589,17 +4507,19 @@ class App:
         self.text.insert("1.0", text)
         self.text.edit_modified(False)
         self._update_count()
-        if log:
-            self._append_log(log)
         self.root.title(f"{APP_NAME} – {self.current_file.name}" if self.current_file
                         else T("app.title", app=APP_NAME))
 
     def _on_close(self):
+        if self.busy and not messagebox.askyesno(APP_NAME, T("msg.close_busy"), icon="warning", default="no"):
+            return
         try:
             self._collect()
             self.s.save()
         finally:
             self.cancel.set()
+            if self.worker is not None:
+                self.worker.join(2)         # lets a running export remove its unfinished file
             self.root.destroy()
 
 
@@ -3633,6 +4553,9 @@ def _cleanup_old_workdirs(max_age_h: float = 6) -> None:
         for d in [*tmp.glob("voxa_work_*"), *tmp.glob("erzaehler_*")]:    # erzaehler_*: earlier versions
             if d.is_dir() and d.stat().st_mtime < cutoff:
                 shutil.rmtree(d, ignore_errors=True)
+        for f in tmp.glob("voxa_preview_*.mp3"):
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
     except Exception:
         pass
 
@@ -3785,7 +4708,7 @@ def cli(argv: list[str]) -> int:
     ap.add_argument("--voice2", help="voice 2 for marked text (e.g. system messages)")
     ap.add_argument("--start-marker", help="start marker for voice 2 (default: [System])")
     ap.add_argument("--end-marker", help="end marker for voice 2 (default: [/System])")
-    ap.add_argument("--no-voice2", action="store_true", help="switch voice 2 off (voice 1 reads everything)")
+    ap.add_argument("--no-voice2", action="store_true", help="switch voice 2 off (voice 1 reads its passages)")
     ap.add_argument("--speed", type=int, help="speaking rate in percent, e.g. -10 or 15")
     ap.add_argument("--pause", type=int, help="pause between paragraphs in ms")
     ap.add_argument("--format", choices=["mp3", "wav"])
@@ -3794,9 +4717,12 @@ def cli(argv: list[str]) -> int:
     ap.add_argument("--raw", action="store_true", help="do not clean up Markdown")
     ap.add_argument("--no-cache", action="store_true", help="do not use the cache")
     ap.add_argument("--pronunciation", help="path to the pronunciation dictionary")
-    ap.add_argument("--elevenlabs-key", help="API key; safer: set the environment variable ELEVENLABS_API_KEY "
-                    "(other programs of this user can read the command line)")
-    ap.add_argument("--elevenlabs-model", choices=ElevenLabsEngine.MODELS)
+    for k, env in ONLINE_KEYS.items():
+        ap.add_argument(f"--{k}-key", help=f"{ENGINE_SHORT[k]} API key; safer: set the environment variable {env} "
+                        "(other programs of this user can read the command line)")
+        if ENGINES[k].MODELS:
+            ap.add_argument(f"--{k}-model", choices=ENGINES[k].MODELS)
+    ap.add_argument("--azure-region", help="region of the Azure Speech resource, e.g. westeurope")
     ap.add_argument("--voices", metavar="ENGINE", choices=list(ENGINES), help="list the voices of an engine")
     ap.add_argument("--download-piper", nargs="*", metavar="NAME",
                     help="download Piper voices (without names: all free voices that are missing)")
@@ -3820,8 +4746,8 @@ def cli(argv: list[str]) -> int:
             print(T("cli.not_found", path=a.pronunciation))
             return 1
         s.lexicon_path = a.pronunciation
-    if a.elevenlabs_key: s.elevenlabs_key = a.elevenlabs_key
-    if a.elevenlabs_model: s.elevenlabs_model = a.elevenlabs_model
+    for f in ONLINE_FIELDS:
+        if getattr(a, f): setattr(s, f, getattr(a, f))
     for lang in ("de", "en"):
         for role, val in (("narrator", getattr(a, f"voice_{lang}")), ("dialog", getattr(a, f"dialog_{lang}"))):
             if val:
@@ -3853,8 +4779,12 @@ def cli(argv: list[str]) -> int:
         eng = make_engine(s, a.voices)
         if isinstance(eng, EdgeEngine):
             EdgeEngine.load_voice_list(refresh=True)
-        if isinstance(eng, ElevenLabsEngine) and s.elevenlabs_key:
-            eng.fetch_voices()
+        if isinstance(eng, OnlineEngine) and getattr(s, f"{eng.key}_key"):
+            try:
+                eng.fetch_voices()
+            except NarrationError as e:
+                print(T("cli.error", error=e))
+                return 1
         for lang in SPEECH_LANGS:
             print(f"\n{T('lang.' + lang)}:")
             for vid, name in eng.voices(lang):
@@ -3868,16 +4798,21 @@ def cli(argv: list[str]) -> int:
     if a.text:
         out = Path(a.output or f"narration.{s.fmt}")
         jobs.append((a.text, out, out.stem))
-    for f in sorted(a.files, key=natural_key):
+    # cmd and PowerShell pass "chapter*.md" on unchanged
+    files = [g for f in a.files for g in ([f] if Path(f).exists() else glob.glob(f) or [f])]
+    for f in sorted(files, key=natural_key):
         p = Path(f)
         if not p.is_file():
             print(T("cli.not_found", path=p))
             fails += 1
             continue
-        if a.output and len(a.files) == 1 and not a.text:
+        if a.output and len(files) == 1 and not a.text:
             out = Path(a.output)
         else:
             out = Path(a.output_dir or p.parent) / f"{p.stem}.{s.fmt}"
+            taken, n = {o for _, o, _ in jobs}, 2
+            while out in taken:                          # a/01.md and b/01.md into the same folder
+                out, n = out.with_name(f"{p.stem} ({n}).{s.fmt}"), n + 1
         try:
             jobs.append((read_text_file(p), out, p.stem))
         except OSError as e:
@@ -3888,6 +4823,7 @@ def cli(argv: list[str]) -> int:
             ap.print_help()
         return 1
 
+    keep_awake(True)
     for n, (text, out, title) in enumerate(jobs, 1):
         print(f"[{n}/{len(jobs)}] {title} → {out}")
 
