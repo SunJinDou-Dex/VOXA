@@ -27,6 +27,8 @@
   idea …" under ⚙ Options send a report directly to the developer or open a filled-in GitHub post.
 - "Narrate several chapters" offers to skip chapters that already have an up-to-date audio file, and
   shows the remaining time. The total bar takes the length of the chapters into account.
+- Cost warning and cost calculator for the online providers (⚙ Options → Online providers). Before a job
+  that costs money, VOXA shows the approximate price and asks.
 - The PC does not go to sleep while VOXA is working.
 - The cache no longer grows without limit: above 5 GB the parts that were not used for the longest time
   are deleted automatically. Finished audiobooks are not affected.

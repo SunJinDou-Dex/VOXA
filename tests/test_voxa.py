@@ -465,6 +465,33 @@ def test_remaining_time():
     assert [v.fmt_left(x) for x in (30, 61, 3599, 3900)] == ["almost done", "2 min left", "1:00 h left", "1:05 h left"]
 
 
+def test_online_costs():
+    cost, real = v.online_cost, v.GEMINI_DOUBLED
+    text = "a" * 1_000_000
+    assert cost("elevenlabs", "eleven_v3", text) == 80 and cost("elevenlabs", "eleven_flash_v2_5", text) == 40
+    assert cost("azure", "de-DE-KatjaNeural", text) == 15 and cost("azure", "de-DE-Seraphina:DragonHDLatestNeural", text) == 22
+    assert cost("azure", "zh-CN-XiaoxiaoNeural", "中" * 1_000_000) == 30           # counted twice
+    assert cost("google", "de-DE-Chirp3-HD-Kore", text) == 30 and cost("google", "de-DE-Studio-B", text) == 160
+    assert cost("fish", "s3-pro", "中" * 1_000_000) == 45 and cost("fish", "s3-pro-free", text) == 0      # bytes
+    assert cost("fish", "unknown", text) is None and cost("google", "", text) is None
+    try:
+        v.GEMINI_DOUBLED = v.datetime.date.max
+        assert round(cost("gemini", "gemini-3.8-flash-tts", text), 2) == 15
+        v.GEMINI_DOUBLED = v.datetime.date.min
+        assert round(cost("gemini", "gemini-3.8-flash-tts", text), 2) == 30
+    finally:
+        v.GEMINI_DOUBLED = real
+    for key in v.ONLINE_KEYS:                    # every selectable model and preset voice has a price
+        assert set(v.ENGINES[key].MODELS) <= set(v.PRICES[key])
+        for lang in v.SPEECH_LANGS:
+            assert v.job_cost(v.Settings(engine=key, language=lang), ["Hallo"]) is not None, (key, lang)
+    s = v.Settings(engine="google", language="de")        # an empty dialog voice is the narrator; voice 2 is not in the text
+    s.set_voice("google", "de", "narrator", "de-DE-Standard-A")
+    s.set_voice("google", "de", "special", "de-DE-Studio-B")
+    long = "„Hallo“, sagte er. " * 1000
+    assert 0.8 < v.job_cost(s, [long]) / (4 * len(long) / 1e6) <= 1
+
+
 def test_languages_have_the_same_texts():
     for code, _ in v.UI_LANGS:
         texts = json.loads((ROOT / "lang" / f"{code}.json").read_text(encoding="utf-8"))

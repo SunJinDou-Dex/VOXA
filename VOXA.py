@@ -40,6 +40,7 @@ import argparse
 import asyncio
 import concurrent.futures as cf
 import copy
+import datetime
 import functools
 import glob
 import hashlib
@@ -434,7 +435,20 @@ TEXTS_EN = {
     "opt.help_google": "In the Google Cloud console (console.cloud.google.com) activate the “Cloud Text-to-Speech API” and create an API key under “Credentials”. Google requires a billing account for this.",
     "opt.help_gemini": "You will find the key on aistudio.google.com under “Get API key”. With a free key Google may use your texts to improve its products.",
     "opt.help_fish": "You will find the key on fish.audio under Developers → API Keys. Many voices there were uploaded by other users: before publishing, check whether you may use the voice.",
-    "opt.key_note": "Your text is sent to the provider, which may charge for it. Keys are stored encrypted for your Windows account.",
+    "opt.key_note": "⚠ This costs money: your text is sent to the provider, which charges for the amount of text. Look at the cost calculator first and set a spending limit with the provider. Keys are stored encrypted for your Windows account.",
+    "btn.costs": "Cost calculator …",
+    "cost.title": "Cost calculator",
+    "cost.chars": "Characters per chapter:",
+    "cost.chapters": "Chapters:",
+    "cost.col_price": "1 million characters",
+    "cost.col_free": "Free per month",
+    "cost.col_total": "Your cost",
+    "cost.free": "free",
+    "cost.note": "Approximate list prices in US dollars as of {date}, without tax. Free amounts and subscriptions are not deducted; they depend on your plan. Prices can change at any time: only the provider's bill counts.",
+    "msg.cost": "VOXA will send about {chars} characters to {name}. This will cost up to about {usd}.",
+    "msg.cost_cache": "Parts that were already spoken are reused and cost nothing.",
+    "msg.cost_start": "Start now?",
+    "msg.cost_unknown": "VOXA will send about {chars} characters to {name}. This can cost money, but VOXA does not know the price of this model or voice.",
     "btn.piper_dl": "Download Piper voice …",
     "btn.voices_folder": "Voices folder",
     "btn.data_folder": "Data folder",
@@ -519,6 +533,15 @@ def T(key: str, **kw) -> str:
 
 def fmt_int(n: int) -> str:
     return f"{n:,}".replace(",", T("num.thousands"))
+
+
+def fmt_usd(x: float) -> str:
+    if 0 < x < 0.01:
+        return "< " + fmt_usd(0.01)
+    whole, cents = f"{x:.2f}".split(".")
+    if T("num.thousands") == ",":
+        return f"${fmt_int(int(whole))}.{cents}"
+    return f"{fmt_int(int(whole))},{cents} $"
 
 
 def engine_label(key: str) -> str:
@@ -2151,6 +2174,54 @@ class FishEngine(OnlineEngine):
         out_path.write_bytes(self._call(f"{self.API}/v1/tts", body, {"model": self.settings.fish_model}))
 
 
+# List prices of the providers: model or kind of voice → (US dollars per million units, free characters per month).
+# Units: characters; Fish Audio: UTF-8 bytes; Gemini: audio tokens (25 per second of speech).
+PRICES_DATE = "2026-12-24"
+GEMINI_DOUBLED = datetime.date(2027, 1, 1)       # announced on Google's price page
+PRICES = {
+    "elevenlabs": {"eleven_multilingual_v2": (80, 0), "eleven_v3": (80, 0),
+                   "eleven_flash_v2_5": (40, 0), "eleven_turbo_v2_5": (40, 0)},
+    "azure": {"DragonHDFlash": (15, 0), "DragonHD": (22, 0), "Neural": (15, 500_000)},
+    "google": {"Chirp3-HD": (30, 1_000_000), "Studio": (160, 1_000_000), "Neural2": (16, 1_000_000),
+               "Wavenet": (4, 4_000_000), "Standard": (4, 4_000_000)},
+    "gemini": {"gemini-3.8-flash-tts": (9, 0), "gemini-3.8-flash-lite-tts": (6, 0)},
+    "fish": {"s3-pro": (15, 0), "s2.1-pro": (15, 0), "s3-pro-free": (0, 0), "s2.1-pro-free": (0, 0)},
+}
+
+
+def online_cost(key: str, variant: str, text: str) -> float | None:
+    """Approximate price in US dollars for speaking the text; None: unknown model or voice."""
+    kinds = PRICES[key]
+    kind = variant if ENGINES[key].MODELS else next((k for k in kinds if k in variant), "")
+    if kind not in kinds:
+        return None
+    units = len(text)
+    if key == "fish":
+        units = len(text.encode("utf-8", "replace"))
+    elif key == "azure":                         # Chinese characters, also in Japanese and Korean, count twice
+        units += len(re.findall(r"[\u3400-\u9fff]", text))
+    elif key == "gemini":
+        # shortcut: about 15 characters per second, 5 in Chinese, Japanese and Korean; the few text tokens are left out
+        dense = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text))
+        units = (dense / 5 + (units - dense) / 15) * 25 * (2 if datetime.date.today() >= GEMINI_DOUBLED else 1)
+    return units * kinds[kind][0] / 1e6
+
+
+def job_cost(s: Settings, texts: list[str]) -> float | None:
+    """Price of a job, with the voices and parts that are really sent; None: unknown model or voice."""
+    engine = ENGINES[s.engine](s)
+    extra = len("<prosody rate='+10%'></prosody>") if s.engine == "azure" and s.rate else 0      # billed like text
+    total = 0.0
+    for text in texts:
+        for seg in prepare_segments(text, s, engine):
+            usd = online_cost(s.engine, getattr(s, f"{s.engine}_model") if engine.MODELS else seg.voice,
+                              seg.spoken + " " * extra)
+            if usd is None:
+                return None
+            total += usd
+    return total
+
+
 ONLINE_FIELDS = [f for f in Settings.__dataclass_fields__ if f.split("_")[0] in ONLINE_KEYS]
 
 
@@ -3744,6 +3815,7 @@ class App:
             value=ENGINE_SHORT[self.cur_engine if self.cur_engine in ONLINE_KEYS else "elevenlabs"])
         pc = ttk.Combobox(ef, textvariable=self.provider_var, state="readonly", width=30, values=list(names))
         pc.grid(row=0, column=1, sticky="w", padx=10, pady=3)
+        ttk.Button(ef, text=T("btn.costs"), command=self.open_costs).grid(row=0, column=2, sticky="e", pady=2)
         ttk.Label(ef, text=T("lbl.api_key")).grid(row=1, column=0, sticky="w")
         key_entry = ttk.Entry(ef, show="•", width=48)
         key_entry.grid(row=1, column=1, sticky="ew", padx=10, pady=3)
@@ -3985,6 +4057,63 @@ class App:
         """Before generating: users who never selected Edge themselves (it is the default) see the note once."""
         return s.engine != "edge" or self.s.edge_notice_ok or self._edge_notice()
 
+    def _cost_check(self, s: Settings, texts: list[str]) -> bool:
+        """Before generating with a provider that charges for it."""
+        if s.engine not in ONLINE_KEYS:
+            return True
+        usd = job_cost(s, texts)
+        if usd == 0:
+            return True
+        info = {"chars": fmt_int(sum(map(len, texts))), "name": ENGINE_SHORT[s.engine]}
+        parts = [T("msg.cost_unknown", **info) if usd is None else T("msg.cost", usd=fmt_usd(max(usd, 0.01)), **info)]
+        if usd is not None and s.use_cache:
+            parts.append(T("msg.cost_cache"))
+        return messagebox.askyesno(APP_NAME, "\n\n".join([*parts, T("msg.cost_start")]), icon="warning")
+
+    def open_costs(self):
+        w, body = self._window(T("cost.title"))
+        text = self.text.get("1.0", "end-1c")
+        own = bool(text.strip()) and not is_sample_text(text)
+        # the kind of writing matters for some providers, so the prices are taken from a real text
+        sample = text if own else sample_text(self.cur_lang)
+        top = ttk.Frame(body)
+        top.pack(anchor="w", pady=(0, 12))
+        chars, chapters = tk.StringVar(value=str(len(text) if own else 10000)), tk.StringVar(value="1")
+        for label, var in ((T("cost.chars"), chars), (T("cost.chapters"), chapters)):
+            ttk.Label(top, text=label).pack(side="left")
+            ttk.Entry(top, textvariable=var, width=10).pack(side="left", padx=(8, 20))
+        table = ttk.Frame(body)
+        table.pack(fill="x")
+        for col, key in enumerate(("cost.col_price", "cost.col_free", "cost.col_total"), 2):
+            ttk.Label(table, text=T(key), style="Muted.TLabel").grid(row=0, column=col, sticky="e", padx=(24, 0))
+        totals = []
+        for key, kinds in PRICES.items():
+            for n, (kind, (_, free)) in enumerate(kinds.items()):
+                row, pad = len(totals) + 1, (8 if n == 0 else 0, 0)
+                rate = online_cost(key, kind, sample) / len(sample)
+                total = ttk.Label(table, width=16, anchor="e")
+                cells = (ttk.Label(table, text=ENGINE_SHORT[key] if n == 0 else ""), ttk.Label(table, text=kind),
+                         ttk.Label(table, text=fmt_usd(rate * 1e6) if rate else T("cost.free")),
+                         ttk.Label(table, text=fmt_int(free) if free else "–"), total)
+                for col, cell in enumerate(cells):
+                    cell.grid(row=row, column=col, sticky="w" if col < 2 else "e", padx=(24 if col else 0, 0), pady=pad)
+                totals.append((total, rate))
+        table.columnconfigure(1, weight=1)
+
+        def update(*_):
+            n = 1
+            for var in (chars, chapters):
+                n *= int(re.sub(r"\D", "", var.get())[:12] or 0)
+            for label, rate in totals:
+                label.configure(text=fmt_usd(rate * n) if rate else T("cost.free"))
+        chars.trace_add("write", update)
+        chapters.trace_add("write", update)
+        update()
+        ttk.Label(body, text=T("cost.note", date=PRICES_DATE), style="Muted.TLabel", wraplength=600,
+                  justify="left").pack(anchor="w", pady=(14, 12))
+        ttk.Button(body, text=T("btn.close"), command=w.destroy).pack(side="right")
+        self._place(w)
+
     def _engine_changed(self):
         new = next((k for k in GUI_ENGINES if engine_label(k) == self.engine_var.get()), "edge")
         if new == self.cur_engine:
@@ -4090,7 +4219,7 @@ class App:
         if not self._apply_open_options():
             return
         s = self._collect()
-        if not self._edge_check(s):
+        if not self._edge_check(s) or not self._cost_check(s, [text]):
             return
         ext = "." + s.fmt
         stem = self._suggest_name(text) or T("file.default")
@@ -4158,6 +4287,15 @@ class App:
                 if not files:
                     return messagebox.showinfo(APP_NAME, T("msg.batch_skipped", n=skipped))
         size = {f: max(1, Path(f).stat().st_size) for f in files}       # long chapters count more in the total bar
+        if s.engine in ONLINE_KEYS:
+            texts = []
+            for f in files:
+                try:
+                    texts.append(read_text_file(Path(f)))
+                except Exception:               # reported when the chapter is narrated
+                    pass
+            if not self._cost_check(s, texts):
+                return
 
         def job():
             results, failed, short = [], {}, {}

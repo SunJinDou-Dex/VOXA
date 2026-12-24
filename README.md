@@ -42,6 +42,7 @@ It is made for long texts: chapters of a novel, web novels, scripts, articles. Y
 - **Four more online providers** with your own key: Microsoft Azure, Google Cloud, Google Gemini and Fish Audio.
 - **New progress bars** for the chapter and the whole job, with the remaining time.
 - **Skip finished chapters** when you narrate many files. The PC stays awake while VOXA works.
+- **Cost calculator** for the online providers. Before a job that costs money, VOXA shows the approximate price and asks.
 - **The cache cleans itself up** and no longer grows beyond about 5 GB.
 - **Short error messages** and a button to report a problem or an idea, directly from the program.
 - Many bug fixes. The full list is in the [changelog](CHANGELOG.md).
