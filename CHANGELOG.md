@@ -28,6 +28,8 @@
 - "Narrate several chapters" offers to skip chapters that already have an up-to-date audio file, and
   shows the remaining time. The total bar takes the length of the chapters into account.
 - The PC does not go to sleep while VOXA is working.
+- The cache no longer grows without limit: above 5 GB the parts that were not used for the longest time
+  are deleted automatically. Finished audiobooks are not affected.
 - The sign in lines such as "- 10 HP" or "+ 5 Strength" is read instead of being removed as a bullet.
 
 ## 1.0.1 – December 2026 (bug fixes and hardening after a code and security review)

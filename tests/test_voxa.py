@@ -609,6 +609,33 @@ def test_piper_voice_names_are_checked_before_any_download():
     assert not any(dest.iterdir())
 
 
+def test_cache_stays_below_the_limit():
+    real, v.CACHE_DIR = v.CACHE_DIR, Path(tempfile.mkdtemp(prefix="voxa_cache_"))
+    try:
+        for i in range(6):
+            f = v.CACHE_DIR / f"{i}.wav"
+            f.write_bytes(b"x" * 100)
+            os.utime(f, (1000 + i, 1000 + i))
+        (v.CACHE_DIR / "note.txt").write_bytes(b"x" * 1000)
+        v.trim_cache(600)
+        assert len(list(v.CACHE_DIR.glob("*.wav"))) == 6
+        os.utime(v.CACHE_DIR / "0.wav")                                  # used again: must stay
+        v.trim_cache(250)
+        assert sorted(p.name for p in v.CACHE_DIR.iterdir()) == ["0.wav", "5.wav", "note.txt"]
+        # a part taken from the cache counts as new
+        s, e = v.Settings(engine="test"), v.make_engine(v.Settings(engine="test"))
+        seg = v.prepare_segments("Hallo.", s, e, [], [])[0]
+        hit = v.CACHE_DIR / f"{v._segment_hash(e, seg)}.wav"
+        hit.write_bytes(b"x" * 100)
+        os.utime(hit, (1000, 1000))
+        v.synthesize_all([seg], e, s, v.CACHE_DIR, lambda *a: None, None)
+        assert hit.stat().st_mtime > 2000
+        v.CACHE_DIR = v.CACHE_DIR / "missing"
+        v.trim_cache(0)
+    finally:
+        v.CACHE_DIR = real
+
+
 def test_output_file_keeps_its_name():
     if not have_ffmpeg():
         print("   (skipped: FFmpeg not available)")

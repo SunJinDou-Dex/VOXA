@@ -22,7 +22,8 @@ As of: 5 December 2026
      your Windows user account,
    • pronunciation dictionary (pronunciation.txt),
    • cache (cache\): parts of text that were already spoken, as audio files,
-     so that they do not have to be generated again,
+     so that they do not have to be generated again (above 5 GB the parts
+     unused for the longest time are deleted automatically),
    • voice lists of the online providers (online_voices.json),
    • logs (error.log, output.log, selftest.txt) with technical error
      details, and voxa.log with the steps since the last start (files

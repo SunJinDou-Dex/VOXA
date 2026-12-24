@@ -112,8 +112,9 @@ Personal data:              %LOCALAPPDATA%\Voxa
                          Windows (DPAPI) and readable only for your
                          Windows account
     pronunciation.txt    your pronunciation dictionary
-    cache\               parts that were already spoken (can grow large;
-                         "Clear cache" in VOXA)
+    cache\               parts that were already spoken (at most
+                         about 5 GB, the oldest are deleted
+                         automatically; "Clear cache" in VOXA)
     online_voices.json   voice lists loaded with "Load my voices"
     voices\              Piper voices you downloaded yourself
     error.log            error details for troubleshooting

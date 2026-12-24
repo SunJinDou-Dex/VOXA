@@ -42,6 +42,7 @@ It is made for long texts: chapters of a novel, web novels, scripts, articles. Y
 - **Four more online providers** with your own key: Microsoft Azure, Google Cloud, Google Gemini and Fish Audio.
 - **New progress bars** for the chapter and the whole job, with the remaining time.
 - **Skip finished chapters** when you narrate many files. The PC stays awake while VOXA works.
+- **The cache cleans itself up** and no longer grows beyond about 5 GB.
 - **Short error messages** and a button to report a problem or an idea, directly from the program.
 - Many bug fixes. The full list is in the [changelog](CHANGELOG.md).
 
@@ -60,7 +61,7 @@ It is made for long texts: chapters of a novel, web novels, scripts, articles. Y
 - 📝 **Understands Markdown.** Headings, links, bold text and comments are cleaned up, not read out as symbols.
 - 🗣 **Your own pronunciation.** A simple list (`Gu Tian = Goo Tyen`) fixes names the voice gets wrong.
 - 💬 **Subtitles included.** The `.srt` file matches the audio – ready for a video.
-- ♻ **Fast second run.** Passages that were already spoken are reused, so a small change does not mean starting over.
+- ♻ **Fast second run.** Passages that were already spoken are reused, so a small change does not mean starting over. The cache cleans itself up and stays at about 5 GB.
 - 🌗 **Dark and light design.**
 - ⌨ **Command line** (`voxa-cli.exe`) for scripts and automation.
 

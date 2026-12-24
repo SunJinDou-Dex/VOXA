@@ -127,8 +127,8 @@ spelling.
   scene breaks (***, ---, ~~~).
 • "Reuse parts that were already spoken": if you change only one paragraph,
   only that paragraph is spoken again on the next pass (saves time and
-  credit with paid providers). The cache is in the folder "cache" and can be deleted
-  with "Clear cache".
+  credit with paid providers). The cache is in the folder "cache". Above 5 GB the parts
+  unused for the longest time are deleted automatically; "Clear cache" deletes all.
 • "Normalise loudness" brings everything to −16 LUFS – suitable for
   YouTube and audiobook platforms.
 • The .srt subtitles can be uploaded to YouTube directly or imported into

@@ -107,6 +107,7 @@ RES_VOICES_DIR = APP_DIR / "voices"     # bundled voices
 VOICES_DIR = DATA_DIR / "voices"        # voices downloaded by the user (source mode: the same folder)
 VOICE_DIRS = [VOICES_DIR] + ([RES_VOICES_DIR] if RES_VOICES_DIR.resolve() != VOICES_DIR.resolve() else [])
 CACHE_DIR = DATA_DIR / "cache"
+CACHE_LIMIT = 5_000_000_000            # bytes; the parts unused for the longest time are deleted first
 SETTINGS_FILE = DATA_DIR / "settings.json"
 REPORT_EMAIL = "info@sunjindou.de"
 REPORT_URL = "https://sunjindou.de/voxa/report.php"
@@ -2267,6 +2268,25 @@ def _segment_hash(engine: Engine, seg: Segment) -> str:
     return hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()   # cache key, not a secret
 
 
+def trim_cache(limit: int = CACHE_LIMIT) -> None:
+    """Keep the cache below the limit. A part that is used again counts as new (see synthesize_all)."""
+    try:
+        with os.scandir(CACHE_DIR) as entries:
+            files = [(st.st_mtime, st.st_size, e.path) for e in entries
+                     if e.name.endswith(".wav") for st in (e.stat(),)]
+    except OSError:
+        return
+    size = sum(f[1] for f in files)
+    for _, n, path in sorted(files):
+        if size <= limit:
+            break
+        try:
+            os.unlink(path)
+            size -= n
+        except OSError:                          # in use: next time
+            pass
+
+
 def synthesize_all(segs, engine, settings, work: Path, progress, cancel) -> list[Path]:
     store = CACHE_DIR if settings.use_cache else work
     store.mkdir(parents=True, exist_ok=True)
@@ -2281,6 +2301,10 @@ def synthesize_all(segs, engine, settings, work: Path, progress, cancel) -> list
         h = _segment_hash(engine, seg)
         target = store / f"{h}.wav"
         if target.is_file() and target.stat().st_size > 44:
+            try:
+                os.utime(target)                 # used again: stays in the cache longer
+            except OSError:
+                pass
             return i, target
         raw = work / f"{i:05d}{engine.ext}"
         try:
@@ -2519,6 +2543,8 @@ def narrate(text: str, out_path: str | Path, settings: Settings, *, title: str =
         if settings.srt and not limit_chars:
             srt_path = out_path.with_suffix(".srt")
             write_srt(segs, timings, srt_path)
+        if settings.use_cache:
+            trim_cache()
         duration = timings[-1][1] + TAIL_MS / 1000
         log(T("log.saved", file=out_path, duration=fmt_duration(duration)) + (f" + {srt_path.name}" if srt_path else ""))
         return {"audio": out_path, "srt": srt_path, "dauer": duration, "abschnitte": len(segs), "zeichen": chars,
